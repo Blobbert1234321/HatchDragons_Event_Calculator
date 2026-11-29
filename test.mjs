@@ -32,7 +32,7 @@ assert.deepEqual(COSTS.map(r=>r.reduce((a,b)=>a+b,0)),[4100,5130,6150]);
 near(progressPoints(2,6,100),5380,'round 2 exact progress');
 assert.throws(()=>progressPoints(2,6,310),/next reward/);
 for(const type of ['cooking','fishing']){
-  const settings={...clone(DEFAULTS[type]),remainingEventMode:true,currentRound:3,currentReward:16,pointsTowardsNextReward:0};
+  const settings={...clone(DEFAULTS[type]),remainingEventMode:true,useGameTime:false,currentRound:3,currentReward:16,pointsTowardsNextReward:0};
   const done=calculate(type,settings).scenarios[0];assert.equal(done.best.totalGems,0);assert.equal(done.schedule.length,0);
   const range=calculate(type,{...clone(DEFAULTS[type]),rangeMode:true,rangeMin:10,rangeMax:12,rangeStep:2});
   assert.deepEqual(range.scenarios.map(s=>s.config.dailyActions),[10,12]);
@@ -93,7 +93,7 @@ function parts(bytes){
   return out;
 }
 for(const type of ['cooking','fishing']){
-  for(const settings of [DEFAULTS[type],{...clone(DEFAULTS[type]),remainingEventMode:true,rangeMode:false}]){
+  for(const settings of [DEFAULTS[type],{...clone(DEFAULTS[type]),remainingEventMode:true,useGameTime:false,rangeMode:false}]){
     const all=calculate(type,settings),sheets=workbookSheets(all),archive=parts(createSpreadsheet(all));
     assert.equal(archive.get('xl/workbook.xml').match(/<sheet /g).length,sheets.length);
     assert.equal(sheets.some(s=>s.name==='Daily comparison'),settings.rangeMode);
@@ -105,7 +105,7 @@ for(const type of ['cooking','fishing']){
     assert.ok(archive.get('xl/worksheets/sheet1.xml').includes(String(all.scenarios[0].best.score)),'Full numeric precision must be retained.');
     assert.ok(!archive.get('xl/workbook.xml').includes('Resource A'));
   }
-  const complete=calculate(type,{...clone(DEFAULTS[type]),rangeMode:false,remainingEventMode:true,currentRound:2,currentReward:16,pointsTowardsNextReward:0});
+  const complete=calculate(type,{...clone(DEFAULTS[type]),rangeMode:false,remainingEventMode:true,useGameTime:false,currentRound:2,currentReward:16,pointsTowardsNextReward:0});
   assert.doesNotThrow(()=>createSpreadsheet(complete));
 }
 console.log('PASS Excel export for both events, ranges, current progress, completed targets, charts, purchase totals, and numeric precision.');
@@ -151,3 +151,10 @@ for(const type of ['cooking','fishing']){
   near(prepare(type,{...settings,gameDeadline:clock+1000,gameDaysRemaining:0},clock).days,1/86400,'last second');
 }
 console.log('PASS NZDT cutoff inference, all in-game day options, UTC rollover, live countdown, expiry, and manual fallback.');
+
+for(const type of ['cooking','fishing']){
+  assert.equal(DEFAULTS[type].gameDaysRemaining,-1);
+  assert.throws(()=>prepare(type,{...clone(DEFAULTS[type]),remainingEventMode:true}),/Select the days left/);
+  assert.doesNotThrow(()=>prepare(type,{...clone(DEFAULTS[type]),remainingEventMode:true,useGameTime:false}));
+}
+console.log('PASS blank day selection, required automatic selection, and manual fallback.');

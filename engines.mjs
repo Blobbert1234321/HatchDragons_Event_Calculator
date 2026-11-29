@@ -8,7 +8,7 @@ export const INGREDIENTS = ['Mushroom','Potato','Parsnip','Fish','Meat'];
 export const COLORS = ['White','Red','Blue','Yellow','Purple'];
 export const POLICIES = ['No golden hooks','Purple only','Purple + yellow','Purple + yellow + blue','Purple + yellow + blue + red','All colors'];
 const common = {resourceUseStrategy:"lowestGemCost",resourcePreference:0,eventDays:7,desiredCompletions:2,dailyActions:10,remainingEventMode:false,
-  remainingDays:2.8,useGameTime:true,gameDaysRemaining:2,gameDeadline:0,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
+  remainingDays:2.8,useGameTime:true,gameDaysRemaining:-1,gameDeadline:0,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
   usePointsMultiplier:false,pointsMultiplierCostGems:1085,pointsMultiplierDays:5,
   multiplierAlreadyPurchased:false,multiplierDaysRemaining:0,
   rangeMode:true,rangeMin:6,rangeMax:14,rangeStep:1,cooldownHours:1.5,rewardPointCosts:COSTS};
@@ -74,7 +74,8 @@ export function prepare(type,input,now=Date.now()){
   if(c.remainingEventMode){
     assert(typeof c.useGameTime==='boolean','Choose automatic or manual remaining time.');
     if(c.useGameTime){
-      number(c.gameDaysRemaining,'Days shown in game',0,6,true);
+      assert(c.gameDaysRemaining!==-1,'Select the days left in the event, or choose manual entry.');
+      number(c.gameDaysRemaining,'Days left in event',0,6,true);
       number(c.gameDeadline,'Event end time',0,Number.MAX_SAFE_INTEGER);
       c.gameDeadline=c.gameDeadline||inferEventDeadline(c.gameDaysRemaining,now);
       c.remainingDays=(c.gameDeadline-now)/86400000;
