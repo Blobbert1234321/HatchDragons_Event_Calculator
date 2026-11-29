@@ -134,7 +134,7 @@ function updateGameTimePreview(){
   const seconds=Math.floor(ms/1000),days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
   const end=new Date(get('gameDeadline'));
   const endTime=end.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
-  preview.innerHTML=`Time left: ${days}d ${hours}h ${minutes}m.<br>Ends ${esc(end.toLocaleDateString())}, <span style="white-space:nowrap">${esc(endTime)}.</span>`;
+  preview.innerHTML=`Time left: ${days}d ${hours}h ${minutes}m ${seconds%60}s.<br>Ends ${esc(end.toLocaleDateString())}, <span style="white-space:nowrap">${esc(endTime)}.</span>`;
 }
 setInterval(updateGameTimePreview,1000);
 form.addEventListener('input',e=>{
