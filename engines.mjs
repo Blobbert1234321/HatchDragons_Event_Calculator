@@ -8,7 +8,7 @@ export const INGREDIENTS = ['Mushroom','Potato','Parsnip','Fish','Meat'];
 export const COLORS = ['White','Red','Blue','Yellow','Purple'];
 export const POLICIES = ['No golden hooks','Purple only','Purple + yellow','Purple + yellow + blue','Purple + yellow + blue + red','All colors'];
 const common = {resourceUseStrategy:"lowestGemCost",resourcePreference:0,eventDays:7,desiredCompletions:2,dailyActions:10,remainingEventMode:false,
-  remainingDays:2.8,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
+  remainingDays:2.8,useGameTime:true,gameDaysRemaining:2,gameDeadline:0,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
   usePointsMultiplier:false,pointsMultiplierCostGems:1085,pointsMultiplierDays:5,
   multiplierAlreadyPurchased:false,multiplierDaysRemaining:0,
   rangeMode:true,rangeMin:6,rangeMax:14,rangeStep:1,cooldownHours:1.5,rewardPointCosts:COSTS};
@@ -51,7 +51,16 @@ export function progressPoints(round,reward,partial,costs=COSTS){
     'Points toward the next reward must be below its cost. Increase the last claimed reward if you have already earned it.');
   return sum(all.slice(0,claimed))+partial;
 }
-export function prepare(type,input){
+// The supplied event cutoff is fixed NZDT (UTC+13), or 22:00 UTC.
+export function inferEventDeadline(displayedDays,now=Date.now()){
+  number(displayedDays,'Days shown in game',0,6,true);
+  number(now,'Current time',0,Number.MAX_SAFE_INTEGER);
+  const date=new Date(now);
+  let next=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate(),22);
+  if(next<=now)next+=86400000;
+  return next+displayedDays*86400000;
+}
+export function prepare(type,input,now=Date.now()){
   const c={...clone(DEFAULTS[type]),...clone(input)};
   assert(['lowestGemCost','proportional','custom'].includes(c.resourceUseStrategy),'Choose a valid resource use strategy.');
   number(c.resourcePreference,'Resource preference',-100,100);
@@ -63,7 +72,15 @@ export function prepare(type,input){
   c.rewardPointCosts.forEach(a=>vector(a,'Reward costs',16,.001,100000));
   c.startPoints=0; c.days=c.eventDays;
   if(c.remainingEventMode){
-    number(c.remainingDays,'Remaining days',.001,c.eventDays);
+    assert(typeof c.useGameTime==='boolean','Choose automatic or manual remaining time.');
+    if(c.useGameTime){
+      number(c.gameDaysRemaining,'Days shown in game',0,6,true);
+      number(c.gameDeadline,'Event end time',0,Number.MAX_SAFE_INTEGER);
+      c.gameDeadline=c.gameDeadline||inferEventDeadline(c.gameDaysRemaining,now);
+      c.remainingDays=(c.gameDeadline-now)/86400000;
+      assert(c.remainingDays>0,'The selected event end time has passed. Select the current days shown in-game again, or use manual entry.');
+    }
+    number(c.remainingDays,'Remaining days',c.useGameTime?Number.MIN_VALUE:.001,c.eventDays);
     c.days=c.remainingDays;
     c.startPoints=progressPoints(c.currentRound,c.currentReward,c.pointsTowardsNextReward,c.rewardPointCosts);
   }

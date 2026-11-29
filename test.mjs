@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {calculate,DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking} from './engines.mjs';
+import {calculate,DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline} from './engines.mjs';
 import {createSpreadsheet,workbookSheets} from './spreadsheet.mjs';
 const near=(a,b,label)=>assert.ok(Math.abs(a-b)<1e-7,`${label}: browser ${a}, MATLAB ${b}`);
 const array=v=>Array.isArray(v)?v:[v];
 const cases=JSON.parse(fs.readFileSync(new URL('./test-data/cases.json',import.meta.url),'utf8'));
 // Reference cases were exported with the earlier defaults; keep their inputs explicit.
-const referenceDefaults=type=>({...clone(DEFAULTS[type]),desiredCompletions:3,dailyActions:12,usePointsMultiplier:true,rangeMode:false,...(type==='cooking'?{freeBonusRoundsPerIngredient:7}:{})});
+const referenceDefaults=type=>({...clone(DEFAULTS[type]),desiredCompletions:3,dailyActions:12,usePointsMultiplier:true,useGameTime:false,rangeMode:false,...(type==='cooking'?{freeBonusRoundsPerIngredient:7}:{})});
 for(const item of cases){
   const ref=JSON.parse(fs.readFileSync(new URL(`./test-data/${item.name}.json`,import.meta.url),'utf8'));
   const s=calculate(item.type,{...referenceDefaults(item.type),...item.settings}).scenarios[0],p=s.best;
@@ -45,7 +45,7 @@ r.catches.forEach((v,i)=>near(v,spawns*c.spawnRates[i]*c.catchRates[i],`analytic
 near(r.hooksEarned,0,'no hook rewards');
 const noPurchases=calculate('fishing',{...clone(DEFAULTS.fishing),allowGoldenHookPurchases:false,goldenHooksOwned:30}).scenarios[0];
 assert.equal(noPurchases.best.buyB,0);
-const small=calculate('cooking',{...clone(DEFAULTS.cooking),desiredCompletions:3,rangeMode:false,remainingEventMode:true,remainingDays:.2,currentRound:3,currentReward:15,pointsTowardsNextReward:100,usePointsMultiplier:false}).scenarios[0];
+const small=calculate('cooking',{...clone(DEFAULTS.cooking),desiredCompletions:3,rangeMode:false,remainingEventMode:true,useGameTime:false,remainingDays:.2,currentRound:3,currentReward:15,pointsTowardsNextReward:100,usePointsMultiplier:false}).scenarios[0];
 near(small.schedule.at(-1).hours,4.8,'partial last day');near(small.schedule.at(-1).cumulative,15380,'partial final target');
 console.log('PASS validation, completed targets, activity ranges, hook purchase controls, analytic catch rates, and partial-day schedules.');
 const original=prepare('cooking',DEFAULTS.cooking);
@@ -113,7 +113,7 @@ console.log('PASS Excel export for both events, ranges, current progress, comple
 // New strategy results exported directly from the updated MATLAB scripts.
 const strategyCases=JSON.parse(fs.readFileSync(new URL('./test-data/resource-strategies.json',import.meta.url),'utf8'));
 for(const item of strategyCases){
-  const best=calculate(item.type,{...clone(DEFAULTS[item.type]),...item.settings}).scenarios[0].best;
+  const best=calculate(item.type,{...clone(DEFAULTS[item.type]),useGameTime:false,...item.settings}).scenarios[0].best;
   for(const [key,value] of Object.entries(item.expected))near(key==='gems'?best.totalGems:best[key],value,`${item.type} strategy ${item.name} ${key}`);
 }
 for(const type of ['cooking','fishing']){
@@ -128,3 +128,26 @@ for(const type of ['cooking','fishing']){
 }
 assert.throws(()=>prepare('cooking',{useEqualAmounts:true,resourceUseStrategy:'proportional'}),/equal resource/);
 console.log('PASS 17 MATLAB strategy comparisons, default strategy, input validation, preference ranges, and spreadsheet exports.');
+
+const clock=Date.parse('2026-11-29T15:30:15Z');
+assert.equal(new Date(inferEventDeadline(3,clock)).toISOString(),'2026-12-02T22:00:00.000Z');
+assert.equal(inferEventDeadline(0,clock)-clock,(6*3600+29*60+45)*1000);
+assert.equal(new Date(inferEventDeadline(0,Date.parse('2026-11-29T22:00:01Z'))).toISOString(),'2026-11-30T22:00:00.000Z');
+assert.equal(new Date(inferEventDeadline(0,Date.parse('2026-11-29T21:59:59Z'))).toISOString(),'2026-11-29T22:00:00.000Z');
+for(let display=0;display<=6;display++){
+  const days=(inferEventDeadline(display,clock)-clock)/86400000;
+  assert.ok(days>display && days<display+1);
+}
+for(const type of ['cooking','fishing']){
+  assert.equal(DEFAULTS[type].useGameTime,true);
+  const deadline=inferEventDeadline(2,clock);
+  const settings={...clone(DEFAULTS[type]),remainingEventMode:true,useGameTime:true,gameDaysRemaining:2,gameDeadline:deadline,rangeMode:false};
+  near(prepare(type,settings,clock).days,(deadline-clock)/86400000,'automatic clock');
+  near(prepare(type,settings,clock+60000).days,(deadline-clock-60000)/86400000,'pinned deadline');
+  assert.throws(()=>prepare(type,settings,deadline+1),/end time has passed/);
+  near(prepare(type,{...settings,useGameTime:false,remainingDays:2.75},clock).days,2.75,'manual fallback');
+  near(prepare(type,{...settings,gameDeadline:0},clock).days,(deadline-clock)/86400000,'inferred deadline');
+  // Both engines accept less than the manual entry minimum in automatic mode.
+  near(prepare(type,{...settings,gameDeadline:clock+1000,gameDaysRemaining:0},clock).days,1/86400,'last second');
+}
+console.log('PASS NZDT cutoff inference, all in-game day options, UTC rollover, live countdown, expiry, and manual fallback.');

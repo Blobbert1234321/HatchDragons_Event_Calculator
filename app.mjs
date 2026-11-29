@@ -1,4 +1,4 @@
-import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal} from './engines.mjs';
+import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,inferEventDeadline} from './engines.mjs';
 const $=s=>document.querySelector(s);
 const form=$('#settings-form');
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -57,7 +57,11 @@ function renderForm(){
   $('#event-kicker').textContent=cooking?'COOKING EVENT':'FISHING EVENT';
   const mode=`<div class="segmented" role="group" aria-label="Planning starting point">${[[false,'Full event'],[true,'From now']].map(([v,label])=>`<label><input type="radio" name="planning-mode" data-path="remainingEventMode" data-boolean="${v}" ${get('remainingEventMode')===v?'checked':''}><span>${label}</span></label>`).join('')}</div>`;
   const goal=section('Your event',mode+`<div class="field-row">${select('desiredCompletions','Completions',[[1,'1 completion'],[2,'2 completions'],[3,'3 completions']])}${input('dailyActions',cooking?'Collections & cooks / day':'Free spawn groups / day',{max:16,hint:cooking?'One basic bag + one free batch.':'Five fish per free group.'})}</div>`+
-    conditional('remainingEventMode',input('remainingDays','Days remaining',{min:.001,max:30,step:'any',hint:'Decimals work: 2 days + 18 hours = 2.75.'})+
+    conditional('remainingEventMode',`<label class="check-field"><input type="checkbox" data-path="useGameTime" data-invert="true" ${get('useGameTime')?'':'checked'}><span>Enter time manually</span></label>`+
+      conditional('useGameTime',select('gameDaysRemaining','Days shown in-game',[[6,'6 Days'],[5,'5 Days'],[4,'4 Days'],[3,'3 Days'],[2,'2 Days'],[1,'1 Day'],[0,'<1 day (game shows hours)']])+
+        '<p class="helper">Select &lt;1 day when the game shows “x Hours.” Events end at 11:00 AM NZDT (UTC+13). Uses your device’s clock.</p><p class="helper" id="game-time-preview" role="status"></p>')+
+      conditional('!useGameTime','<p class="helper">Use manual entry if the automatic time looks wrong. Decimals work: 2 days + 18 hours = 2.75.</p>'+
+      input('remainingDays','Days remaining (manual)',{min:.001,max:30,step:'any'}))+
       `<div class="field-row">${input('currentRound','Current round',{min:1,max:3})}${input('currentReward','Last claimed reward',{max:16})}</div>`+
       input('pointsTowardsNextReward','Points toward next reward',{step:'any',hint:'Reward 0 means no rewards claimed in this round. Completions includes rounds already finished.'})));
   const owned=section('Resources you already have',`<div class="field-row">${input(cooking?'fancyBagsOwned':'fishHurriesOwned',cooking?'Fancy bags':'Fish hurries',{max:10000})}${input(cooking?'instantCooksOwned':'goldenHooksOwned',cooking?'Instant cooks':'Golden hooks',{max:10000})}</div>`, '◇');
@@ -116,22 +120,37 @@ function renderForm(){
 function updateConditional(){form.querySelectorAll('[data-when]').forEach(el=>{
   el.hidden=!el.dataset.when.split('&').every(term=>term.startsWith('!')?!get(term.slice(1)):!!get(term));
 });
+  const manual=form.querySelector('[data-path="remainingDays"]');if(manual)manual.disabled=!!get('useGameTime');
+  updateGameTimePreview();
   const custom=form.querySelector('[data-custom-preference]');if(custom)custom.hidden=get('resourceUseStrategy')!=='custom';
   const value=$('#preference-value');if(value)value.textContent=Number(get('resourcePreference'))===0?'Balanced':`${Math.abs(get('resourcePreference'))}% toward ${get('resourcePreference')<0?(eventType==='cooking'?'fancy bags':'fish hurries'):(eventType==='cooking'?'instant cooks':'golden hooks')}`;
   const equal=form.querySelector('[data-path="useEqualAmounts"]');if(equal)equal.disabled=get('resourceUseStrategy')!=='lowestGemCost';
 }
+function updateGameTimePreview(){
+  const preview=$('#game-time-preview');if(!preview||!get('useGameTime'))return;
+  if(!get('gameDeadline')){set('gameDeadline',inferEventDeadline(get('gameDaysRemaining')));save();}
+  const ms=get('gameDeadline')-Date.now();
+  if(ms<=0){preview.textContent='This end time has passed. Select the current in-game days again or use manual entry.';return;}
+  const seconds=Math.floor(ms/1000),days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
+  preview.textContent=`Time left: ${days}d ${hours}h ${minutes}m ${seconds%60}s. Ends ${new Date(get('gameDeadline')).toLocaleString()} (your time).`;
+}
+setInterval(updateGameTimePreview,1000);
 form.addEventListener('input',e=>{
   const el=e.target;if(!el.dataset.path)return;
   if(el.type==='radio'&&!el.checked)return;
-  const value=el.dataset.boolean!==undefined?el.dataset.boolean==='true':el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?el.valueAsNumber/(Number(el.dataset.scale)||1):el.dataset.number==='true'?Number(el.value):el.value;
-  set(el.dataset.path,value);if(el.dataset.path==='resourceUseStrategy'&&value!=='lowestGemCost'&&eventType==='cooking'){set('useEqualAmounts',false);const equal=form.querySelector('[data-path="useEqualAmounts"]');if(equal)equal.checked=false;}save();updateConditional();markStale();
+  const value=el.dataset.boolean!==undefined?el.dataset.boolean==='true':el.type==='checkbox'?(el.dataset.invert==='true'?!el.checked:el.checked):(el.type==='number'||el.type==='range')?el.valueAsNumber/(Number(el.dataset.scale)||1):el.dataset.number==='true'?Number(el.value):el.value;
+  set(el.dataset.path,value);
+  if((el.dataset.path==='useGameTime'&&value)||el.dataset.path==='gameDaysRemaining'){
+    set('gameDeadline',inferEventDeadline(get('gameDaysRemaining')));
+  }
+  if(el.dataset.path==='resourceUseStrategy'&&value!=='lowestGemCost'&&eventType==='cooking'){set('useEqualAmounts',false);const equal=form.querySelector('[data-path="useEqualAmounts"]');if(equal)equal.checked=false;}save();updateConditional();markStale();
 });
 form.addEventListener('change',e=>{if(e.target.tagName==='SELECT')e.target.dispatchEvent(new Event('input',{bubbles:true}));});
 function markStale(){if(cache[eventType]){$('#result-state').textContent='Settings changed — calculate to update';$('#result-state').classList.add('stale');}}
 function stopJob(){if(worker)worker.terminate();worker=null;jobType=null;$('#busy-panel').hidden=true;$('#calculate-button').innerHTML='Calculate my plan <span aria-hidden="true">✦</span>';}
 function runCalculation(e){
   e?.preventDefault();if(worker){stopJob();markStale();return;}
-  const invalid=[...form.querySelectorAll('input,select')].find(el=>!el.closest('[hidden]')&&!el.checkValidity());
+  const invalid=[...form.querySelectorAll('input,select')].find(el=>!el.disabled&&!el.closest('[hidden]')&&!el.checkValidity());
   if(invalid){let parent=invalid.parentElement;while(parent){if(parent.tagName==='DETAILS')parent.open=true;parent=parent.parentElement;}invalid.reportValidity();return;}
   $('#error-message').hidden=true;$('#busy-panel').hidden=false;$('#busy-message').textContent='Preparing calculation…';
   $('#calculate-button').textContent='Stop calculation';$('#result-state').textContent='Calculating your plan…';$('#result-state').classList.remove('stale');
