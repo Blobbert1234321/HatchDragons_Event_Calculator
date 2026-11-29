@@ -59,7 +59,7 @@ function renderForm(){
   const goal=section('Your event',mode+`<div class="field-row">${select('desiredCompletions','Completions',[[1,'1 completion'],[2,'2 completions'],[3,'3 completions']])}${input('dailyActions',cooking?'Collections & cooks / day':'Free spawn groups / day',{max:16,hint:cooking?'One basic bag + one free batch.':'Five fish per free group.'})}</div>`+
     conditional('remainingEventMode',`<label class="check-field"><input type="checkbox" data-path="useGameTime" data-invert="true" ${get('useGameTime')?'':'checked'}><span>Enter time remaining manually</span></label>`+
       conditional('useGameTime',select('gameDaysRemaining','Days left in event',[[6,'6 Days'],[5,'5 Days'],[4,'4 Days'],[3,'3 Days'],[2,'2 Days'],[1,'1 Day'],[0,'<1 day (game shows hours)']])+
-        '<p class="helper">Enter the number of days left in the event as displayed in-game.</p><p class="helper">Select &lt;1 day when the game shows “x Hours.” Events end at 11:00 AM NZDT (UTC+13).</p><p class="helper" id="game-time-preview" role="status"></p>')+
+        '<p class="helper">Enter the number of days left in the event as displayed in-game.</p><p class="helper">Select &lt;1 day when the game shows “x Hours.”</p><p class="helper" id="game-time-preview" role="status"></p>')+
       conditional('!useGameTime','<p class="helper">Use manual entry if the automatic time looks wrong. Decimals work: 2 days + 18 hours = 2.75.</p>'+
       input('remainingDays','Days remaining (manual)',{min:.001,max:30,step:'any'}))+
       `<div class="field-row">${input('currentRound','Current round',{min:1,max:3})}${input('currentReward','Last claimed reward',{max:16})}</div>`+
@@ -132,7 +132,7 @@ function updateGameTimePreview(){
   const ms=get('gameDeadline')-Date.now();
   if(ms<=0){preview.textContent='This end time has passed. Select the current in-game days again or use manual entry.';return;}
   const seconds=Math.floor(ms/1000),days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
-  preview.textContent=`Time left: ${days}d ${hours}h ${minutes}m ${seconds%60}s. Ends ${new Date(get('gameDeadline')).toLocaleString()} (your time).`;
+  preview.textContent=`Time left: ${days}d ${hours}h ${minutes}m ${seconds%60}s. Ends ${new Date(get('gameDeadline')).toLocaleString()}.`;
 }
 setInterval(updateGameTimePreview,1000);
 form.addEventListener('input',e=>{
