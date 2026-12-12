@@ -1,4 +1,4 @@
-import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,inferEventDeadline} from './engines.mjs';
+import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,inferEventDeadline,fishingBoostStart} from './engines.mjs';
 const $=s=>document.querySelector(s);
 const form=$('#settings-form');
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -114,7 +114,11 @@ function renderForm(){
     '<p class="helper">The calculator finds the lowest extra gem cost, then applies your resource preference among plans with that cost. Proportional use aims to preserve similar percentages of both starting supplies.</p>'+
     (cooking?check('useEqualAmounts','Use equal fancy bags and instant cooks','Available with Lowest gem cost. This requires equal item counts, not equal percentages. With the multiplier, six fancy ingredients need more than one five-ingredient instant cook, so equal use may be impossible.'):'<p class="helper">For hooks, percentages use the net reduction after combo rewards.</p>')+
     `<div data-custom-preference><label class="field" for="resource-preference"><span class="field-label">Resource preference: <output id="preference-value"></output></span><input id="resource-preference" type="range" data-path="resourcePreference" min="-100" max="100" step="1" value="${get('resourcePreference')}"></label><div class="preference-labels"><span>${cooking?'Fancy bags':'Fish hurries'}</span><span>Balanced</span><span>${cooking?'Instant cooks':'Golden hooks'}</span></div><p class="helper">Move toward the resource you want to use more. The middle matches proportional use.</p></div>`);
-  form.innerHTML=goal+owned+boost+strategy+specific+comparison+rules;
+  const timing=advanced('Progress plot & timing',check('useResourceTiming','Plan around early resource use',
+    'Off: show a linear daily pace. On: include early resource spending and multiplier timing in the plan.')+
+    conditional('useResourceTiming','<p class="helper">Cooking uses resources early. Fishing saves fish until five days remain before activating a new multiplier. An already active multiplier is used immediately.</p>'+
+      (cooking?'':conditional('remainingEventMode',input('currentPondFish','Uncaught fish already in the pond',{max:10000,hint:'Total fish waiting to be caught. Their colors use the usual spawn chances. Do not include caught fish.'})))));
+  form.innerHTML=goal+owned+boost+strategy+specific+timing+comparison+rules;
   updateConditional();
 }
 function updateConditional(){form.querySelectorAll('[data-when]').forEach(el=>{
@@ -208,6 +212,38 @@ function chart(points,y,label,best){
   const xLabel=eventType==='cooking'?'Fancy bags used':'Fish hurries used';
   return `<div class="chart-wrap"><p class="chart-title">${label}</p><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)} against ${xLabel.toLowerCase()}. The table below contains all values.">${grid}<path d="${path}" fill="none" stroke="#bea6ff" stroke-width="2"/>${points.map(p=>`<circle class="chart-point" cx="${x(p.a)}" cy="${yp(p[y])}" r="4" fill="#bea6ff" tabindex="0" data-tip="${esc(`${num(p.a)} ${xLabel.toLowerCase().split(' used')[0]}, ${num(p[y])} ${label.toLowerCase()}`)}"><title>${num(p.a)}: ${num(p[y])}</title></circle>`).join('')}<circle cx="${x(best.a)}" cy="${yp(best[y])}" r="7" fill="#f5b477" stroke="#171f2b" stroke-width="2"><title>Recommended: ${num(best.a)}, ${num(best[y])}</title></circle><text x="${(width+left-right)/2}" y="${height-4}" text-anchor="middle" fill="#a7b4c6" font-size="12">${xLabel}</text></svg><div class="chart-tooltip" hidden></div></div>`;
 }
+function progressPlot(s){
+  const c=s.config,p=s.best,rows=s.progress;
+  const W=820,H=380,L=68,R=155,T=24,B=65;
+  const max=Math.max(c.totalTarget,...rows.map(d=>d.points),1)*1.05;
+  const x=d=>L+d/c.days*(W-L-R),y=v=>H-B-v/max*(H-T-B);
+  let grid='';
+  for(let i=0;i<=4;i++){const v=max*i/4;grid+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="#303b4b"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" fill="#a7b4c6" font-size="12">${num(v,0)}</text>`;}
+  for(let i=0;i<=Math.min(7,Math.ceil(c.days));i++){const d=c.days*i/Math.min(7,Math.ceil(c.days));grid+=`<text x="${x(d)}" y="${H-B+22}" text-anchor="middle" fill="#a7b4c6" font-size="11">${num(d,1)}d / ${num(d*24,1)}h</text>`;}
+  const thresholds=[];let total=0;
+  c.rewardPointCosts.slice(0,c.desiredCompletions).flat().forEach((cost,i)=>{total+=cost;thresholds.push(total);if((i+1)%4===0)grid+=`<line x1="${W-R-8}" x2="${W-R+5}" y1="${y(total)}" y2="${y(total)}" stroke="${(i+1)%16===0?'#9bddb4':'#526079'}"/><text x="${W-R+10}" y="${y(total)+4}" fill="${(i+1)%16===0?'#9bddb4':'#a7b4c6'}" font-size="11">${(i+1)%16===0?`Completion ${(i+1)/16}`:`R${Math.floor(i/16)+1} · Reward ${(i%16)+1}`}</text>`;});
+  const line=rows.map((d,i)=>`${i?'L':'M'}${x(d.day)},${y(d.points)}`).join(' ');
+  return `<div class="chart-area"><div class="chart-wrap"><p class="chart-title">Cumulative event points · reward and completion milestones</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative points over elapsed days and hours, with reward and completion milestones. The daily schedule lists checkpoints.">${grid}<path d="${line}" fill="none" stroke="#bea6ff" stroke-width="3"/>${rows.map(d=>{const claimed=thresholds.filter(t=>t<=d.points+1e-8).length;const tip=`${num(d.day,2)} days (${num(d.day*24,2)} hours): ${num(d.points)} points; ${Math.floor(claimed/16)} completions, ${claimed%16} rewards into the next round`;return `<circle class="chart-point" cx="${x(d.day)}" cy="${y(d.points)}" r="4" fill="#bea6ff" tabindex="0" data-tip="${esc(tip)}"><title>${esc(tip)}</title></circle>`;}).join('')}<text x="${(L+W-R)/2}" y="${H-12}" text-anchor="middle" fill="#a7b4c6" font-size="12">Elapsed time${c.remainingEventMode?' since this plan starts':''}</text></svg><div class="chart-tooltip" hidden></div></div></div>`;
+}
+function timingAdvice(s){
+  const c=s.config,p=s.best,cooking=s.type==='cooking';
+  if(!c.useResourceTiming)return '';
+  const lines=[];
+  if(cooking){
+    if(c.usePointsMultiplier)lines.push(c.multiplierAlreadyPurchased&&c.remainingEventMode?`Use the active multiplier now; ${num(c.boostDays)} days remain on it.`:`Activate the multiplier at the start of this plan. It covers the first ${num(c.boostDays)} days.`);
+    lines.push(`Open ${integer(p.a)} fancy bags early and use ${integer(p.b)} instant cooks on available ingredients.`);
+    if(c.bonusEnabled.some(Boolean)&&p.b)lines.push('Save the relevant ingredients for their bonus windows, then instant cook them. The initial jump groups these early cooks together; it is not an exact bonus-window timetable.');
+    lines.push('Keep collecting basic bags and using free cooks.'+(c.usePointsMultiplier?' Later points return to 1× after the multiplier expires.':''));
+  }else{
+    const wait=fishingBoostStart(c);
+    if(c.usePointsMultiplier&&wait>0)lines.push(`For the first ${num(wait)} days (${num(wait*24)} hours), keep summoning free fish but leave them in the pond. Do not activate the multiplier yet.`);
+    if(c.usePointsMultiplier)lines.push(c.multiplierAlreadyPurchased?'Your multiplier is already active. Start catching and trading now.':`Activate the multiplier ${wait?`after ${num(wait)} days, with ${num(c.boostDays)} days left`:'now'}, then catch and trade the saved fish.`);
+    lines.push(`Use ${integer(p.a)} fish hurries ${wait?'when you activate the multiplier':'early'}, just after a free spawn. Use about ${num(p.b,1)} golden hooks; priority: ${p.policy}.`);
+    lines.push('Continue summoning, catching, and trading fish'+(c.usePointsMultiplier?' during the active window.':'.')+' The jump groups the saved catches and combo chains together.');
+    if(c.remainingEventMode)lines.push('The plan includes only the uncaught fish you entered as already in the pond.');
+  }
+  return block('How to follow this plan','Suggested timing for the advanced plan.',`<div class="advanced-body"><ul class="timing-advice">${lines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul></div>`);
+}
 function renderResults(){
   const all=cache[eventType];if(!all)return;
   const s=all.scenarios[activeScenario],c=s.config,p=s.best,cooking=eventType==='cooking';
@@ -230,10 +266,13 @@ function renderResults(){
     if(s.details.some(d=>d.shortfall>1e-8))html+='<p class="warn-note">Some expected leftover reserves exceed the available fish. Those fish types contribute no trade points until their reserve is covered.</p>';
   }
   if(!done){
+    html+=block('Your progress over time',c.useResourceTiming?'Estimated timing of points earned, including early resources. Regular activity is smoothed between checkpoints.':'A linear pace toward your completion goal.',progressPlot(s));
+    html+=timingAdvice(s);
     const scheduleBody=`<div class="schedule-list">${s.schedule.map(d=>`<div class="schedule-row"><div class="schedule-time"><strong>${d.deadline?'Deadline':`Day ${d.day}`}</strong>${num(d.hours)} hours</div><div><div class="schedule-reward">${d.reward?`${ordinal(d.reward)} reward · Round ${d.round}`:'Before the first reward'}</div>${d.nextReward?`<span class="schedule-progress">${num(d.progress,1)}% toward the ${ordinal(d.nextReward)} reward</span>`:'<span class="schedule-progress">Final completion earned</span>'}${d.completions.map(n=>`<span class="milestone">Completion ${n}</span>`).join(' ')}</div><div class="schedule-total"><strong>${num(d.cumulative)}</strong>total points</div></div>`).join('')}</div>`;
-    html+=block('Your reward schedule',c.remainingEventMode?`Current points: ${num(c.startPoints)} pts. Checkpoints for the rest of your event, including the final partial day.`:'A daily pace toward your chosen completion target.',scheduleBody+`<p class="block-note">${c.usePointsMultiplier?`The first ${num(c.boostDays)} days are boosted; later earnings are at 1×. `:''}These are smooth point checkpoints, not exact login or bonus-window times.</p>`,`${num(c.days*24)} HOURS`);
+    html+=block('Your reward schedule',c.remainingEventMode?`Current points: ${num(c.startPoints)} pts. Checkpoints for the rest of your event, including the final partial day.`:c.useResourceTiming?'Expected checkpoints for the selected timing plan.':'A daily pace toward your chosen completion target.',scheduleBody+`<p class="block-note">${c.useResourceTiming?'These checkpoints follow the advanced timing plan.':'These are steady point targets.'} Exact login and bonus-window times are not modeled.</p>`,`${num(c.days*24)} HOURS`);
   }
-  if(c.usePointsMultiplier&&!done){html+=block('The multiplier window','Only points earned during the active period receive 1.5×.',`<div class="phase-grid"><div class="phase-card">First ${num(c.boostDays)} days · 1.5×<strong>${num(p.earlyPoints)} pts</strong></div><div class="phase-card">Remaining ${num(c.days-c.boostDays)} days · 1×<strong>${num(p.latePoints)} pts</strong></div></div>`);}
+  if(c.usePointsMultiplier&&!done){const start=cooking?0:fishingBoostStart(c);html+=block('The multiplier window',`Active from day ${num(start)} to day ${num(start+c.boostDays)} of this plan.`, `<div class="phase-grid"><div class="phase-card">During multiplier · 1.5×<strong>${num(p.earlyPoints)} pts</strong></div><div class="phase-card">Outside multiplier · 1×<strong>${num(p.latePoints)} pts</strong></div></div>`);}
+
   if(s.tradeoffs.length){
     const graphs=chart(s.tradeoffs,'b',cooking?'Instant cooks used':'Expected golden hooks used',p)+chart(s.tradeoffs,'totalGems','Additional gems needed',p);
     html+=block('Find your resource balance','Explore the combinations. The highlighted point is your recommendation.',`<div class="chart-area">${graphs}</div><div class="chart-legend"><span><span class="legend-mark"></span>Modeled combinations</span><span><span class="legend-mark recommended"></span>Recommended</span></div><details class="details-toggle"><summary>View the trade-off table</summary>${table([cooking?'Fancy bags':'Fish hurries',cooking?'Instant cooks':'Hooks used','Expected points','Extra gems'],s.tradeoffs.map(t=>[num(t.a),num(t.b),num(t.score),num(t.totalGems)]),{rowClass:i=>s.tradeoffs[i].a===p.a&&Math.abs(s.tradeoffs[i].b-p.b)<1e-7?'recommended':''})}</details>`);

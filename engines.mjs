@@ -7,7 +7,7 @@ export const COSTS = [
 export const INGREDIENTS = ['Mushroom','Potato','Parsnip','Fish','Meat'];
 export const COLORS = ['White','Red','Blue','Yellow','Purple'];
 export const POLICIES = ['No golden hooks','Purple only','Purple + yellow','Purple + yellow + blue','Purple + yellow + blue + red','All colors'];
-const common = {resourceUseStrategy:"lowestGemCost",resourcePreference:0,eventDays:7,desiredCompletions:2,dailyActions:10,remainingEventMode:false,
+const common = {useResourceTiming:false,resourceUseStrategy:"lowestGemCost",resourcePreference:0,eventDays:7,desiredCompletions:2,dailyActions:10,remainingEventMode:false,
   remainingDays:2.8,useGameTime:true,gameDaysRemaining:-1,gameDeadline:0,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
   usePointsMultiplier:false,pointsMultiplierCostGems:1085,pointsMultiplierDays:5,
   multiplierAlreadyPurchased:false,multiplierDaysRemaining:0,
@@ -19,7 +19,7 @@ export const DEFAULTS = {
     fancyBagsOwned:0,instantCooksOwned:0,useEqualAmounts:false,gemsPerFancyBag:20,gemsPerInstantCook:25,
     freeBonusRoundsPerIngredient:4,remainingFreeBonusRoundsPerIngredient:3,
     currentIngredientInventory:[0,0,0,0,0],bonusEnabled:[true,true,true,true,true]},
-  fishing:{...common,fishPerSpawn:5,fishPerSuccessfulCatch:2,fishHurriesOwned:0,goldenHooksOwned:0,
+  fishing:{...common,currentPondFish:0,fishPerSpawn:5,fishPerSuccessfulCatch:2,fishHurriesOwned:0,goldenHooksOwned:0,
     gemsPerFishHurry:30,gemsPerGoldenHook:10,fishPointValues:[6,8,10,12,14],
     catchRates:[.7,.7,.6,.5,.4],spawnPercentages:[37.71,24.71,18.84,12.52,6.23],
     comboThresholds:[8,6,5,5,4],comboSpawnOutcomes:[3,5,0],comboHookOutcomes:[0,0,2],
@@ -65,6 +65,7 @@ export function prepare(type,input,now=Date.now()){
   assert(['lowestGemCost','proportional','custom'].includes(c.resourceUseStrategy),'Choose a valid resource use strategy.');
   number(c.resourcePreference,'Resource preference',-100,100);
   assert(type!=='cooking'||!c.useEqualAmounts||c.resourceUseStrategy==='lowestGemCost','Turn off equal resource amounts to use proportional or custom preference.');
+  assert(typeof c.useResourceTiming==='boolean','Choose whether to use resource timing.');
   number(c.eventDays,'Event length',.01,30); number(c.desiredCompletions,'Completions',1,3,true);
   number(c.cooldownHours,'Cooldown',.1,24); number(c.dailyActions,'Daily actions',0,Math.floor(24/c.cooldownHours),true);
   number(c.pointsMultiplierDays,'Multiplier duration',.01,30); number(c.pointsMultiplierCostGems,'Multiplier gem cost');
@@ -114,6 +115,7 @@ export function prepare(type,input,now=Date.now()){
     c.startInventory=c.remainingEventMode?c.currentIngredientInventory:zeros();
     c.freeRounds=c.remainingEventMode?c.remainingFreeBonusRoundsPerIngredient:c.freeBonusRoundsPerIngredient;
   }else{
+    number(c.currentPondFish,'Uncaught fish in pond',0,10000,true);
     for(const key of ['fishPerSpawn','fishPerSuccessfulCatch'])number(c[key],key,1,100,true);
     for(const key of ['fishHurriesOwned','goldenHooksOwned'])number(c[key],key,0,10000,true);
     number(c.gemsPerFishHurry,'Fish hurry cost',.01);number(c.gemsPerGoldenHook,'Golden hook cost',.01);
@@ -149,7 +151,7 @@ export function calculate(type,input,onProgress=()=>{}){
     const c={...base,dailyActions:n};
     onProgress({message:`Calculating ${n} daily actions…`,fraction:i/activities.length});
     const r=type==='cooking'?findCooking(c):findFishing(c,p=>onProgress({...p,fraction:(i+p.fraction)/activities.length}));
-    r.schedule=makeSchedule(c,r.best);r.config=c;r.type=type;
+    r.progress=makeProgress(c,r.best,type);r.schedule=makeSchedule(c,r.best);r.config=c;r.type=type;
     return r;
   });
   return {type,scenarios};
@@ -167,6 +169,7 @@ function cookSlots(collected,freeCapacity,instantCapacity,quota,c){
   return {used,freeBonus,instantBonus,earned};
 }
 export function evaluateCooking(c,bags,instants){
+  if(c.useResourceTiming)return evaluateTimedCooking(c,bags,instants);
   const BASE=c.baseIngredientPoints,BONUS=c.bonusPoints,BASIC=c.basicRates,FANCY=c.fancyRates;
   const totalBags=epsFloor(c.days*c.dailyActions),totalCooks=epsFloor(c.days*c.dailyActions);
   const fancy=scale(FANCY,bags*c.ingredientsPerBag),slots=instants*c.ingredientsPerInstantCook;
@@ -191,6 +194,34 @@ export function evaluateCooking(c,bags,instants){
   }
   r.feasible=true;r.score=sum(r.earned);r.collected=collected;
   return r;
+}
+function evaluateTimedCooking(c,bags,instants){
+  const fancy=scale(c.fancyRates,bags*c.ingredientsPerBag),slots=instants*c.ingredientsPerInstantCook;
+  if(c.usePointsMultiplier&&slots+1e-8<sum(fancy))return {feasible:false,score:-Infinity,used:zeros()};
+  const total=epsFloor(c.days*c.dailyActions),early=c.usePointsMultiplier?epsFloor(c.boostDays*c.dailyActions):0;
+  const quota=c.freeRounds*c.ingredientsPerCook;
+  const initial=add(c.startInventory,fancy);
+  let burst=cookSlots(initial,0,slots,0,c);
+  if(c.usePointsMultiplier){
+    const starting=cookSlots(c.startInventory,0,Math.max(0,slots-sum(fancy)),0,c);
+    burst={used:add(fancy,starting.used),freeBonus:zeros(),
+      instantBonus:add(fancy.map((v,i)=>v*c.bonusEnabled[i]),starting.instantBonus),
+      earned:add(fancy.map((v,i)=>v*(c.baseIngredientPoints[i]+c.bonusPoints[i]*c.bonusEnabled[i])),starting.earned)};
+  }
+  const carry=initial.map((v,i)=>Math.max(0,v-burst.used[i]));
+  const earlyFood=add(carry,scale(c.basicRates,early*c.ingredientsPerBag));
+  const first=cookSlots(earlyFood,early*c.ingredientsPerCook,0,quota*c.boostDays/c.days,c);
+  const lastFood=add(earlyFood.map((v,i)=>Math.max(0,v-first.used[i])),scale(c.basicRates,(total-early)*c.ingredientsPerBag));
+  const last=cookSlots(lastFood,(total-early)*c.ingredientsPerCook,0,quota*(c.days-c.boostDays)/c.days,c);
+  const boost=c.usePointsMultiplier?1.5:1;
+  const initialPoints=sum(burst.earned)*boost,regularEarly=sum(first.earned)*boost,regularLate=sum(last.earned);
+  const baseEarned=add(add(burst.earned,first.earned),last.earned);
+  const extra=c.usePointsMultiplier?scale(add(burst.earned,first.earned),.5):zeros();
+  return {feasible:true,score:initialPoints+regularEarly+regularLate,initialPoints,regularEarly,regularLate,burstDay:0,
+    earlyPoints:c.usePointsMultiplier?initialPoints+regularEarly:0,latePoints:c.usePointsMultiplier?regularLate:initialPoints+regularLate,
+    used:add(add(burst.used,first.used),last.used),freeBonus:add(first.freeBonus,last.freeBonus),instantBonus:burst.instantBonus,
+    boostedUsed:c.usePointsMultiplier?add(burst.used,first.used):zeros(),multiplierExtra:extra,earned:add(baseEarned,extra),
+    collected:add(initial,scale(c.basicRates,total*c.ingredientsPerBag))};
 }
 function resourcePreference(c,a,b,ownedA,ownedB,earned=0){
   const stockA=Math.min(a,ownedA)/Math.max(1,ownedA);
@@ -265,6 +296,7 @@ function fishingPhase(c,spawnCount,hooks,counter,level){
   throw new Error('Combo chain did not converge. Check the combo settings.');
 }
 export function simulateFishing(c,hurries,initialHooks,level){
+  if(c.useResourceTiming)return simulateTimedFishing(c,hurries,initialHooks,level);
   const groups=epsFloor(c.days*c.dailyActions),earlyGroups=c.usePointsMultiplier?epsFloor(c.boostDays*c.dailyActions):0;
   const earlySpawns=earlyGroups*c.fishPerSpawn+(c.usePointsMultiplier?hurries*c.fishPerSpawn:0);
   const lateSpawns=(groups-earlyGroups)*c.fishPerSpawn+(!c.usePointsMultiplier?hurries*c.fishPerSpawn:0);
@@ -284,6 +316,39 @@ export function simulateFishing(c,hurries,initialHooks,level){
     hooksEarned:early.hooksEarned+late.hooksEarned,hooksRemaining:late.hooks,combos:add(early.combos,late.combos),comboProgress:late.counter,
     inventory:add(earlyFish,lateFish),leftover,leftoverShortfall:c.expectedLeftoverFish.map((v,i)=>Math.max(0,v-leftover[i])),
     traded:add(earlyTraded,lateTraded),pointsByColor:add(earlyEarned,lateEarned),comboSpawns:early.comboSpawns+late.comboSpawns,earlyTraded,lateTraded};
+}
+export function fishingBoostStart(c){
+  return c.useResourceTiming&&c.usePointsMultiplier&&!c.multiplierAlreadyPurchased?Math.max(0,c.days-c.boostDays):0;
+}
+function simulateTimedFishing(c,hurries,initialHooks,level){
+  const start=fishingBoostStart(c),end=start+c.boostDays;
+  const groups=epsFloor(c.days*c.dailyActions),saved=epsFloor(start*c.dailyActions);
+  const boosted=c.usePointsMultiplier?epsFloor(end*c.dailyActions)-saved:0;
+  let hooks=initialHooks,counter=[...c.currentComboProgress];
+  const phases=[];
+  const specs=[[(saved+hurries)*c.fishPerSpawn+(c.remainingEventMode?c.currentPondFish:0),c.usePointsMultiplier?1.5:1],
+    [boosted*c.fishPerSpawn,c.usePointsMultiplier?1.5:1],[(groups-saved-boosted)*c.fishPerSpawn,1]];
+  for(const [spawns,multiplier] of specs){
+    const phase=fishingPhase(c,spawns,hooks,counter,level);hooks=phase.hooks;counter=phase.counter;
+    phases.push({...phase,multiplier,fish:scale(phase.catches,c.fishPerSuccessfulCatch)});
+  }
+  phases[0].fish=add(phases[0].fish,c.currentFishInventory);
+  let reserve=[...c.expectedLeftoverFish];const leftover=zeros();
+  for(let k=phases.length-1;k>=0;k--){
+    const phase=phases[k],kept=phase.fish.map((v,i)=>Math.min(v,reserve[i]));
+    reserve=reserve.map((v,i)=>Math.max(0,v-kept[i]));kept.forEach((v,i)=>leftover[i]+=v);
+    phase.traded=phase.fish.map((v,i)=>Math.max(0,v-kept[i]));
+    phase.points=phase.traded.map((v,i)=>v*c.fishPointValues[i]*phase.multiplier);
+  }
+  const combined=key=>phases.reduce((a,p)=>add(a,p[key]),zeros());
+  const points=phases.map(p=>sum(p.points));
+  return {score:sum(points),earlyPoints:c.usePointsMultiplier?points[0]+points[1]:0,latePoints:c.usePointsMultiplier?points[2]:sum(points),
+    initialPoints:points[0],regularEarly:points[1],regularLate:points[2],burstDay:start,
+    catches:combined('catches'),spawned:combined('spawned'),hooked:combined('hooked'),hooksUsed:sum(combined('hooked')),
+    hooksEarned:sum(phases.map(p=>p.hooksEarned)),hooksRemaining:hooks,combos:combined('combos'),comboProgress:counter,
+    inventory:combined('fish'),leftover,leftoverShortfall:reserve,traded:combined('traded'),pointsByColor:combined('points'),
+    comboSpawns:sum(phases.map(p=>p.comboSpawns)),earlyTraded:c.usePointsMultiplier?add(phases[0].traded,phases[1].traded):zeros(),
+    lateTraded:c.usePointsMultiplier?phases[2].traded:combined('traded')};
 }
 function fishingPlan(c,h,allowance,level,r){
   const buyA=Math.max(0,h-c.fishHurriesOwned),buyB=Math.max(0,allowance-c.goldenHooksOwned);
@@ -314,7 +379,7 @@ function findFishing(c,onProgress){
     let local=null;
     for(let level=0;level<=c.maxHookPriorityLevel;level++){
       const maxBuy=c.allowGoldenHookPurchases?Math.floor((ceiling-hurryCost)/c.gemsPerGoldenHook+1e-9):0;
-      const natural=epsFloor(c.days*c.dailyActions)*c.fishPerSpawn;
+      const natural=epsFloor(c.days*c.dailyActions)*c.fishPerSpawn+(c.useResourceTiming&&c.remainingEventMode?c.currentPondFish:0);
       const useful=Math.ceil((natural+h*c.fishPerSpawn+50)/(1-c.meanSpawn/Math.min(...c.comboThresholds)));
       const end=level===0?0:Math.min(c.goldenHooksOwned+maxBuy,useful);
       assert(end<=20000,'Too many hook allowances to compare. Reduce the resource budget.');
@@ -340,6 +405,29 @@ function findFishing(c,onProgress){
   return {best,details,tradeoffs,policySummary:policyBest.filter(Boolean),naturalCount:epsFloor(c.days*c.dailyActions)};
 }
 export function ordinal(n){const m=n%100;return `${n}${m>=11&&m<=13?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th')}`;}
+export function plannedPointsAt(c,p,day,afterBurst=true){
+  if(!c.remainingTarget)return 0;
+  if(!c.useResourceTiming)return c.remainingTarget*Math.max(0,Math.min(day/c.days,1));
+  const r=p.result,start=r.burstDay??0,end=start+c.boostDays;
+  if(day<start || (day===start&&!afterBurst))return 0;
+  let points=r.initialPoints;
+  if(c.usePointsMultiplier&&c.boostDays>0)points+=r.regularEarly*Math.max(0,Math.min((day-start)/c.boostDays,1));
+  const lateStart=c.usePointsMultiplier?end:0;
+  if(c.days>lateStart)points+=r.regularLate*Math.max(0,Math.min((day-lateStart)/(c.days-lateStart),1));
+  return Math.min(p.score,Math.max(0,points));
+}
+export function makeProgress(c,p,type){
+  if(!c.remainingTarget)return [{day:0,points:c.startPoints},{day:c.days,points:c.startPoints}];
+  const days=new Set([0,c.days]);
+  for(let d=1;d<c.days;d++)days.add(d);
+  if(c.useResourceTiming){days.add(p.result.burstDay);if(c.usePointsMultiplier)days.add(p.result.burstDay+c.boostDays);}
+  const rows=[];
+  for(const day of [...days].sort((a,b)=>a-b)){
+    if(c.useResourceTiming&&day===p.result.burstDay)rows.push({day,points:c.startPoints+plannedPointsAt(c,p,day,false)});
+    rows.push({day,points:c.startPoints+plannedPointsAt(c,p,day)});
+  }
+  return rows;
+}
 export function makeSchedule(c,p){
   if(!c.remainingTarget)return [];
   const costs=c.rewardPointCosts.slice(0,c.desiredCompletions).flat(),thresholds=[];
@@ -348,12 +436,7 @@ export function makeSchedule(c,p){
   if(!hours.length||Math.abs(hours.at(-1)-24*c.days)>1e-8)hours.push(24*c.days);
   let previous=thresholds.filter(v=>v<=c.startPoints+1e-9).length,previousPoints=0;
   return hours.map((hour,i)=>{
-    let added=c.remainingTarget*(hour/24)/c.days;
-    if(c.usePointsMultiplier&&c.boostDays>0){
-      let profile=p.earlyPoints*Math.min(hour/24,c.boostDays)/c.boostDays;
-      if(c.days>c.boostDays)profile+=p.latePoints*Math.max(0,hour/24-c.boostDays)/(c.days-c.boostDays);
-      added=c.remainingTarget*profile/(p.earlyPoints+p.latePoints);
-    }
+    const added=Math.min(c.remainingTarget,plannedPointsAt(c,p,hour/24));
     const cumulative=i===hours.length-1?c.totalTarget:c.startPoints+added;
     const claimed=thresholds.filter(v=>v<=cumulative+1e-9).length;
     const reward=claimed?(claimed-1)%16+1:0,round=claimed?Math.floor((claimed-1)/16)+1:1;

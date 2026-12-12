@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {calculate,DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline} from './engines.mjs';
+import {calculate,DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
 import {createSpreadsheet,workbookSheets} from './spreadsheet.mjs';
 const near=(a,b,label)=>assert.ok(Math.abs(a-b)<1e-7,`${label}: browser ${a}, MATLAB ${b}`);
 const array=v=>Array.isArray(v)?v:[v];
@@ -25,7 +25,10 @@ for(const item of cases){
     });
   }
   const days=array(ref.schedule);assert.equal(s.schedule.length,days.length);
-  days.forEach((d,i)=>{for(const [key,field] of Object.entries({hours:'HoursElapsed',dailyPoints:'DailyPoints',pointsFromNow:'PointsFromNow',cumulative:'CumulativePoints'}))near(s.schedule[i][key],d[field],`${item.name} schedule ${i} ${key}`);});
+  days.forEach((d,i)=>{
+    near(s.schedule[i].hours,d.HoursElapsed,`${item.name} schedule hours`);
+    near(s.schedule[i].pointsFromNow,s.config.remainingTarget*s.schedule[i].hours/(24*s.config.days),`${item.name} default linear schedule`);
+  });
   console.log(`PASS MATLAB parity: ${item.name}`);
 }
 assert.deepEqual(COSTS.map(r=>r.reduce((a,b)=>a+b,0)),[4100,5130,6150]);
@@ -97,7 +100,7 @@ for(const type of ['cooking','fishing']){
     const all=calculate(type,settings),sheets=workbookSheets(all),archive=parts(createSpreadsheet(all));
     assert.equal(archive.get('xl/workbook.xml').match(/<sheet /g).length,sheets.length);
     assert.equal(sheets.some(s=>s.name==='Daily comparison'),settings.rangeMode);
-    assert.equal([...archive.keys()].filter(k=>/^xl\/charts\/chart\d+\.xml$/.test(k)).length,settings.rangeMode?3:2);
+    assert.equal([...archive.keys()].filter(k=>/^xl\/charts\/chart\d+\.xml$/.test(k)).length,settings.rangeMode?4:3);
     assert.equal(sheets[0].rows.find(r=>r[0]==='ADDITIONAL GEMS NEEDED')[1],all.scenarios[0].best.totalGems);
     assert.equal(sheets.find(s=>s.name==='Breakdown').rows[0].at(-1),all.scenarios[0].details[0].points);
     for(const sheet of sheets)for(const row of sheet.rows)for(const value of row)assert.ok(value!==undefined&&!(typeof value==='number'&&!Number.isFinite(value)));
@@ -158,3 +161,40 @@ for(const type of ['cooking','fishing']){
   assert.doesNotThrow(()=>prepare(type,{...clone(DEFAULTS[type]),remainingEventMode:true,useGameTime:false}));
 }
 console.log('PASS blank day selection, required automatic selection, and manual fallback.');
+
+for(const type of ['cooking','fishing'])assert.equal(DEFAULTS[type].useResourceTiming,false);
+for(const type of ['cooking','fishing'])for(const boosted of [false,true]){
+  const settings={...clone(DEFAULTS[type]),rangeMode:false,useResourceTiming:true,usePointsMultiplier:boosted};
+  const s=calculate(type,settings).scenarios[0],p=s.best,r=p.result;
+  assert.ok(p.score>=s.config.remainingTarget);
+  near(r.initialPoints+r.regularEarly+r.regularLate,p.score,'timed profile reconciles');
+  near(s.progress.at(-1).points,s.config.startPoints+p.score,'plot final expected points');
+  assert.ok(s.progress.every((v,i)=>!i||v.points>=s.progress[i-1].points-1e-8));
+  near(s.schedule.at(-1).cumulative,s.config.totalTarget,'timed final schedule');
+  if(type==='cooking'){
+    near(r.used.reduce((a,b)=>a+b,0)+s.details.reduce((a,b)=>a+b.leftover,0),r.collected.reduce((a,b)=>a+b,0),'timed food conservation');
+    assert.ok(s.details.slice(2).every(d=>d.leftover<1e-8));
+    near(s.progress[0].points,0,'before cooking burst');
+    assert.ok(s.progress[1].points>0,'cooking starts with an early burst');
+  }else{
+    near(p.b,r.hooked.reduce((a,b)=>a+b,0),'timed hook accounting');
+    assert.ok(p.b<=p.allowance+r.hooksEarned+1e-8);
+    if(boosted){near(r.burstDay,2,'delay new fishing multiplier');near(plannedPointsAt(s.config,p,1),0,'no catching during pond stacking');near(p.latePoints,0,'all fishing points in final five days');}
+  }
+  assert.doesNotThrow(()=>createSpreadsheet({type,scenarios:[s]}));
+}
+// With no combo rewards, every fish (including two days of saved spawns)
+// must receive 1.5x in the delayed five-day fishing window.
+const timedFish=prepare('fishing',{...clone(DEFAULTS.fishing),useResourceTiming:true,usePointsMultiplier:true,comboSpawnOutcomes:[0,0,0],comboHookOutcomes:[0,0,0]});
+const tf=simulateFishing(timedFish,10,0,0);
+const expectedFishSpawns=(7*timedFish.dailyActions+10)*timedFish.fishPerSpawn;
+near(tf.score,expectedFishSpawns*timedFish.spawnRates.reduce((a,v,i)=>a+v*timedFish.catchRates[i]*timedFish.fishPerSuccessfulCatch*timedFish.fishPointValues[i]*1.5,0),'all saved fish boosted');
+for(const type of ['cooking','fishing']){
+  const s=calculate(type,{...clone(DEFAULTS[type]),rangeMode:false,useResourceTiming:true,usePointsMultiplier:true,remainingEventMode:true,useGameTime:false,remainingDays:2.8,multiplierAlreadyPurchased:true,multiplierDaysRemaining:.75,...(type==='fishing'?{currentPondFish:30}:{currentIngredientInventory:[1,2,3,4,5]})}).scenarios[0];
+  near(s.best.result.burstDay,0,'already-active boost starts now');
+  near(s.config.boostDays,.75,'active boost remaining time');
+  assert.equal(s.best.multiplierGems,0);
+  near(s.progress[0].points,s.config.startPoints,'plot begins at current points');
+  assert.ok(s.best.score>=s.config.remainingTarget);
+}
+console.log('PASS advanced timing, pond stacking, inventory conservation, current progress, active multipliers, linear defaults, and progress exports.');
