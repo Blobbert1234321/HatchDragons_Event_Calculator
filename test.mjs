@@ -198,3 +198,14 @@ for(const type of ['cooking','fishing']){
   assert.ok(s.best.score>=s.config.remainingTarget);
 }
 console.log('PASS advanced timing, pond stacking, inventory conservation, current progress, active multipliers, linear defaults, and progress exports.');
+
+const fishingSpread=prepare('fishing',{...clone(DEFAULTS.fishing),useResourceTiming:true,usePointsMultiplier:true,comboSpawnOutcomes:[0,0,0],comboHookOutcomes:[0,0,0]});
+const spreadA=simulateFishing(fishingSpread,0,60,5),spreadB=simulateFishing(fishingSpread,20,60,5);
+assert.equal(spreadB.pondHooksAllocated+spreadB.laterHooksAllocated,60);
+assert.ok(spreadB.laterHooksAllocated>0);
+assert.ok(spreadB.initialHooksUsed<=spreadB.pondHooksAllocated+1e-8);
+assert.ok(spreadB.initialPoints<=spreadA.initialPoints+1e-8,'Adding hurries must not put them into the saved-pond burst');
+assert.ok(spreadB.regularEarly>spreadA.regularEarly,'Hurry points belong to the later multiplier window');
+const noPond=prepare('fishing',{...clone(DEFAULTS.fishing),useResourceTiming:true,usePointsMultiplier:true,remainingEventMode:true,useGameTime:false,remainingDays:2,currentPondFish:0});
+near(simulateFishing(noPond,10,50,5).initialPoints,0,'No artificial resource burst when the pond is empty');
+console.log('PASS fishing resources spread after pond catch, reserved hooks, and no forced early resource burst.');

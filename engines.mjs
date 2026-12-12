@@ -324,11 +324,20 @@ function simulateTimedFishing(c,hurries,initialHooks,level){
   const start=fishingBoostStart(c),end=start+c.boostDays;
   const groups=epsFloor(c.days*c.dailyActions),saved=epsFloor(start*c.dailyActions);
   const boosted=c.usePointsMultiplier?epsFloor(end*c.dailyActions)-saved:0;
-  let hooks=initialHooks,counter=[...c.currentComboProgress];
+  const pondSpawns=saved*c.fishPerSpawn+(c.remainingEventMode?c.currentPondFish:0);
+  const laterSpawns=(groups-saved+hurries)*c.fishPerSpawn;
+  // Allocate initial hooks across the saved catch and later fishing, instead
+  // of requiring the whole supply to be spent when the multiplier starts.
+  const pondHooks=Math.floor(initialHooks*pondSpawns/Math.max(1,pondSpawns+laterSpawns));
+  const laterHooks=initialHooks-pondHooks;
+  let hooks=pondHooks,counter=[...c.currentComboProgress];
   const phases=[];
-  const specs=[[(saved+hurries)*c.fishPerSpawn+(c.remainingEventMode?c.currentPondFish:0),c.usePointsMultiplier?1.5:1],
-    [boosted*c.fishPerSpawn,c.usePointsMultiplier?1.5:1],[(groups-saved-boosted)*c.fishPerSpawn,1]];
-  for(const [spawns,multiplier] of specs){
+  const specs=[[pondSpawns,c.usePointsMultiplier?1.5:1],
+    [(boosted+(c.usePointsMultiplier?hurries:0))*c.fishPerSpawn,c.usePointsMultiplier?1.5:1],
+    [(groups-saved-boosted+(!c.usePointsMultiplier?hurries:0))*c.fishPerSpawn,1]];
+  for(let k=0;k<specs.length;k++){
+    if(k===(c.usePointsMultiplier?1:2))hooks+=laterHooks;
+    const [spawns,multiplier]=specs[k];
     const phase=fishingPhase(c,spawns,hooks,counter,level);hooks=phase.hooks;counter=phase.counter;
     phases.push({...phase,multiplier,fish:scale(phase.catches,c.fishPerSuccessfulCatch)});
   }
@@ -344,6 +353,7 @@ function simulateTimedFishing(c,hurries,initialHooks,level){
   const points=phases.map(p=>sum(p.points));
   return {score:sum(points),earlyPoints:c.usePointsMultiplier?points[0]+points[1]:0,latePoints:c.usePointsMultiplier?points[2]:sum(points),
     initialPoints:points[0],regularEarly:points[1],regularLate:points[2],burstDay:start,
+    pondHooksAllocated:pondHooks,laterHooksAllocated:laterHooks,initialHooksUsed:sum(phases[0].hooked),laterHooksUsed:sum(phases[1].hooked)+sum(phases[2].hooked),
     catches:combined('catches'),spawned:combined('spawned'),hooked:combined('hooked'),hooksUsed:sum(combined('hooked')),
     hooksEarned:sum(phases.map(p=>p.hooksEarned)),hooksRemaining:hooks,combos:combined('combos'),comboProgress:counter,
     inventory:combined('fish'),leftover,leftoverShortfall:reserve,traded:combined('traded'),pointsByColor:combined('points'),
