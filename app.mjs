@@ -116,7 +116,7 @@ function renderForm(){
     `<div data-custom-preference><label class="field" for="resource-preference"><span class="field-label">Resource preference: <output id="preference-value"></output></span><input id="resource-preference" type="range" data-path="resourcePreference" min="-100" max="100" step="1" value="${get('resourcePreference')}"></label><div class="preference-labels"><span>${cooking?'Fancy bags':'Fish hurries'}</span><span>Balanced</span><span>${cooking?'Instant cooks':'Golden hooks'}</span></div><p class="helper">Move toward the resource you want to use more. The middle matches proportional use.</p></div>`);
   const timing=advanced('Progress plot & timing',check('useResourceTiming','Plan around early resource use',
     'Off: show a linear daily pace. On: include early resource spending and multiplier timing in the plan.')+
-    conditional('useResourceTiming','<p class="helper">Cooking uses resources early. Fishing saves fish until five days remain before activating a new multiplier. An already active multiplier is used immediately.</p>'+
+    conditional('useResourceTiming','<p class="helper">Cooking uses resources early. Fishing saves fish until five days remain before activating a new multiplier. If your multiplier is already active, start using it now instead of waiting.</p>'+
       (cooking?'':conditional('remainingEventMode',input('currentPondFish','Uncaught fish already in the pond',{max:10000,hint:'Total fish waiting to be caught. Their colors use the usual spawn chances. Do not include caught fish.'})))));
   form.innerHTML=goal+owned+boost+strategy+specific+timing+comparison+rules;
   updateConditional();
