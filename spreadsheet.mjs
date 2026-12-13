@@ -37,7 +37,12 @@ export function workbookSheets(all,selected=0){
     ...(cooking?[['Extra-gem preference override',p.preferenceOverrideActive?'On':'Off'],['Cheapest resource gems',p.cheapestResourceGems??0],['Extra gems for preference',p.additionalPreferenceGems??0],['Extra-gem limit',c.extraPreferenceGemBudget]]:[]),
     ['Extra point cushion',c.appliedPointCushion],['Target including cushion',c.planningTarget],['Expected point surplus',Math.max(0,c.startPoints+p.score-c.totalTarget)],
     ['Progress plan',c.useResourceTiming?'Advanced resource timing':'Steady linear pace'],
-    ...(p.policy?[['Golden hook policy',p.policy]]:[])
+    ...(p.policy?[['Golden hook policy',p.policy]]:[]),
+    ...(!cooking?[
+      ['Expected golden hooks from combos',p.result?.hooksEarned??0],
+      ['Total expected golden hooks available',c.goldenHooksOwned+p.buyB+(p.result?.hooksEarned??0)],
+      ['Golden hook accounting','Owned + bought + expected combo rewards = available. Used hooks include combo rewards; event reward milestones are excluded.']
+    ]:[])
   ],['text','decimal'],'Exported results. Change inputs on the website to calculate a new plan.');
   // Whole counts and gems remain whole; fractional expected hook use is retained.
   sheets[0].integerRows=[1,4,9,10,11,13,14,15,16,17,...(cooking?[12]:[])];
