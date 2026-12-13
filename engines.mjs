@@ -13,7 +13,7 @@ const common = {useResourceTiming:false,resourceUseStrategy:"lowestGemCost",reso
   multiplierAlreadyPurchased:false,multiplierDaysRemaining:0,
   rangeMode:true,rangeMin:6,rangeMax:14,rangeStep:1,cooldownHours:1.5,rewardPointCosts:COSTS};
 export const DEFAULTS = {
-  cooking:{...common,ingredientsPerBag:6,ingredientsPerCook:5,ingredientsPerInstantCook:5,
+  cooking:{...common,allowPreferenceGemOverride:false,extraPreferenceGemBudget:0,ingredientsPerBag:6,ingredientsPerCook:5,ingredientsPerInstantCook:5,
     baseIngredientPoints:[10,12,16,22,28],bonusPoints:[2,2,3,4,5],
     basicBagPercentages:[38.53,25.55,18.54,11.64,5.73],fancyBagPercentages:[0,7.49,42.75,27.54,22.22],
     fancyBagsOwned:0,instantCooksOwned:0,useEqualAmounts:false,gemsPerFancyBag:20,gemsPerInstantCook:25,
@@ -98,6 +98,9 @@ export function prepare(type,input,now=Date.now()){
   }
   if(!c.remainingTarget)c.multiplierFee=0;
   if(type==='cooking'){
+    assert(typeof c.allowPreferenceGemOverride==='boolean','Choose whether to allow extra gems for resource preference.');
+    number(c.extraPreferenceGemBudget,'Maximum extra gems above cheapest plan',0,10000);
+    if(c.allowPreferenceGemOverride&&c.resourceUseStrategy!=='lowestGemCost')assert(c.fancyBagsOwned>0&&c.instantCooksOwned>0,'Enter starting stock for both resources to use the extra-gem preference override.');
     vector(c.baseIngredientPoints,'Ingredient base points',5,.001,100000);
     vector(c.bonusPoints,'Ingredient bonus points',5,0,100000);
     vector(c.basicBagPercentages,'Basic bag chances',5,0,100);
@@ -265,7 +268,46 @@ function findCooking(c){
   }
   assert(plans.length,'No plan fits these settings. Equal resource use can conflict with the available ingredients and cooking capacity. Turn off equal amounts or increase daily actions.');
   plans.sort((a,b)=>a.totalGems-b.totalGems||(a.preferenceRank[0]??0)-(b.preferenceRank[0]??0)||(a.preferenceRank[1]??0)-(b.preferenceRank[1]??0)||(a.a+a.b)-(b.a+b.b)||a.a-b.a);
-  const best=plans[0],r=best.result;
+  const cheapestResourceGems=plans[0].resourceGems;
+  let best=plans[0];
+  const override=c.allowPreferenceGemOverride&&c.resourceUseStrategy!=='lowestGemCost';
+  if(override){
+    const ceiling=cheapestResourceGems+c.extraPreferenceGemBudget;
+    const maxInstants=c.instantCooksOwned+Math.floor(ceiling/c.gemsPerInstantCook+1e-9);
+    let maxBags=c.fancyBagsOwned+Math.floor(ceiling/c.gemsPerFancyBag+1e-9);
+    const highRate=sum(FANCY.slice(2));
+    if(highRate>0)maxBags=Math.min(maxBags,Math.floor(Math.max(0,freeCapacity+maxInstants*c.ingredientsPerInstantCook-sum(c.startInventory.slice(2))-basicIngredients*sum(BASIC.slice(2)))/(c.ingredientsPerBag*highRate)+1e-8));
+    assert(maxBags<=3000,'The preference override search is too large for this inventory.');
+    let evaluations=0;const candidates=[];
+    const t=c.resourceUseStrategy==='custom'?c.resourcePreference/100:0,wa=(1+t)/2,wb=(1-t)/2;
+    for(let f=0;f<=maxBags;f++){
+      const bagCost=Math.max(0,f-c.fancyBagsOwned)*c.gemsPerFancyBag;
+      if(bagCost>ceiling+1e-8)continue;
+      const availableInstants=c.instantCooksOwned+Math.floor((ceiling-bagCost)/c.gemsPerInstantCook+1e-9);
+      const usefulFood=sum(c.startInventory)+f*c.ingredientsPerBag+(c.useResourceTiming?0:basicIngredients);
+      const end=Math.min(availableInstants,Math.ceil(usefulFood/c.ingredientsPerInstantCook));
+      let highestScore=-Infinity;
+      for(let instant=0;instant<=end;instant++){
+        assert(++evaluations<=400000,'The preference override search is too large. Reduce the extra-gem budget.');
+        const r=evaluateCooking(c,f,instant);
+        if(!r.feasible||r.score<c.remainingTarget||!r.collected.slice(2).every((v,i)=>v-r.used[i+2]<1e-8))continue;
+        // Do not spend additional instant cooks when they add no points.
+        if(r.score<=highestScore+1e-8)continue;
+        highestScore=r.score;
+        const plan=cookingPlan(c,f,instant,r);
+        plan.preferenceGap=Math.abs(wa*f/c.fancyBagsOwned-wb*instant/c.instantCooksOwned);
+        candidates.push(plan);
+      }
+    }
+    assert(candidates.length,'No resource preference plan fits the extra-gem budget.');
+    candidates.sort((a,b)=>Math.abs(a.preferenceGap-b.preferenceGap)>1e-10?a.preferenceGap-b.preferenceGap:a.resourceGems-b.resourceGems||(a.a+a.b)-(b.a+b.b)||a.a-b.a);
+    best=candidates[0];
+  }
+  best.preferenceOverrideActive=override;
+  best.cheapestResourceGems=cheapestResourceGems;
+  best.additionalPreferenceGems=best.resourceGems-cheapestResourceGems;
+  if(override){best.useFractionA=best.a/c.fancyBagsOwned;best.useFractionB=best.b/c.instantCooksOwned;}
+  const r=best.result;
   const details=INGREDIENTS.map((name,i)=>{
     const bonus=r.freeBonus[i]+r.instantBonus[i],base=r.used[i]*BASE[i];
     return {name,basePoints:BASE[i],bonusEnabled:c.bonusEnabled[i],bonusPerItem:BONUS[i]*c.bonusEnabled[i],
@@ -276,6 +318,7 @@ function findCooking(c){
   });
   let minI=Infinity;
   const tradeoffs=plans.toSorted((a,b)=>a.a-b.a).filter(p=>{if(p.b<minI){minI=p.b;return true;}return false;});
+  if(override&&!tradeoffs.some(p=>p.a===best.a&&p.b===best.b)){tradeoffs.push(best);tradeoffs.sort((a,b)=>a.a-b.a||a.b-b.b);}
   return {best,details,tradeoffs,bagAverages,naturalCount:epsFloor(c.days*c.dailyActions),baseline:evaluateCooking(c,0,0).score};
 }
 

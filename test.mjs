@@ -236,3 +236,34 @@ for(const item of correctedStockCases){
  for(const [key,value] of Object.entries(item.expected))near(key==='gems'?p.totalGems:p[key],value,`corrected MATLAB stock ${item.name} ${key}`);
 }
 console.log('PASS corrected MATLAB parity for all four shared-stock strategies.');
+
+const overrideSettings={...clone(DEFAULTS.cooking),rangeMode:false,fancyBagsOwned:30,instantCooksOwned:50,resourceUseStrategy:'custom',resourcePreference:-100};
+const ordinaryOverrideBase=calculate('cooking',overrideSettings).scenarios[0].best;
+const budgetedOverride=calculate('cooking',{...overrideSettings,allowPreferenceGemOverride:true,extraPreferenceGemBudget:100}).scenarios[0];
+assert.equal(DEFAULTS.cooking.allowPreferenceGemOverride,false);
+assert.equal(DEFAULTS.cooking.extraPreferenceGemBudget,0);
+assert.ok(!Object.hasOwn(DEFAULTS.fishing,'allowPreferenceGemOverride'));
+assert.equal(budgetedOverride.best.additionalPreferenceGems,100);
+assert.ok(budgetedOverride.best.b<ordinaryOverrideBase.b);
+assert.ok(budgetedOverride.best.a>ordinaryOverrideBase.a);
+assert.equal(budgetedOverride.best.resourceGems-budgetedOverride.best.cheapestResourceGems,100);
+assert.ok(budgetedOverride.tradeoffs.some(p=>p.a===budgetedOverride.best.a&&p.b===budgetedOverride.best.b));
+for(const budget of [0,20,60,100]){
+ const s=calculate('cooking',{...overrideSettings,allowPreferenceGemOverride:true,extraPreferenceGemBudget:budget}).scenarios[0];
+ assert.ok(s.best.additionalPreferenceGems<=budget+1e-8);assert.ok(s.best.score>=s.config.remainingTarget);
+ assert.ok(s.details.slice(2).every(d=>d.leftover<1e-8));
+ assert.doesNotThrow(()=>createSpreadsheet({type:'cooking',scenarios:[s]}));
+}
+const balancedOverride=calculate('cooking',{...overrideSettings,resourceUseStrategy:'proportional',allowPreferenceGemOverride:true,extraPreferenceGemBudget:0}).scenarios[0].best;
+near(balancedOverride.a/30,balancedOverride.b/50,'override can match proportions using existing stock');
+assert.equal(balancedOverride.additionalPreferenceGems,0);
+const boostedOverride=calculate('cooking',{...overrideSettings,usePointsMultiplier:true,allowPreferenceGemOverride:true,extraPreferenceGemBudget:100}).scenarios[0].best;
+assert.equal(boostedOverride.multiplierGems,1085);assert.ok(boostedOverride.additionalPreferenceGems<=100);
+const lowestWithOverride=calculate('cooking',{...overrideSettings,resourceUseStrategy:'lowestGemCost',allowPreferenceGemOverride:true,extraPreferenceGemBudget:100}).scenarios[0].best;
+assert.equal(lowestWithOverride.preferenceOverrideActive,false);
+assert.throws(()=>prepare('cooking',{...overrideSettings,fancyBagsOwned:0,allowPreferenceGemOverride:true}),/starting stock for both/);
+assert.throws(()=>prepare('cooking',{extraPreferenceGemBudget:-1}),/Maximum extra gems/);
+const alreadyStartedOverride=calculate('cooking',{...overrideSettings,allowPreferenceGemOverride:true,extraPreferenceGemBudget:100,remainingEventMode:true,useGameTime:false,remainingDays:2.8}).scenarios[0];
+assert.ok(alreadyStartedOverride.best.score>=alreadyStartedOverride.config.remainingTarget);
+assert.ok(alreadyStartedOverride.best.additionalPreferenceGems<=100);
+console.log('PASS cooking-only preference override, budget limits, balanced stock use, multiplier fee separation, and remaining-event plans.');
