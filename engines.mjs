@@ -273,32 +273,17 @@ function findCooking(c){
   const override=c.allowPreferenceGemOverride&&c.resourceUseStrategy!=='lowestGemCost';
   if(override){
     const ceiling=cheapestResourceGems+c.extraPreferenceGemBudget;
-    const maxInstants=c.instantCooksOwned+Math.floor(ceiling/c.gemsPerInstantCook+1e-9);
-    let maxBags=c.fancyBagsOwned+Math.floor(ceiling/c.gemsPerFancyBag+1e-9);
-    const highRate=sum(FANCY.slice(2));
-    if(highRate>0)maxBags=Math.min(maxBags,Math.floor(Math.max(0,freeCapacity+maxInstants*c.ingredientsPerInstantCook-sum(c.startInventory.slice(2))-basicIngredients*sum(BASIC.slice(2)))/(c.ingredientsPerBag*highRate)+1e-8));
-    assert(maxBags<=3000,'The preference override search is too large for this inventory.');
-    let evaluations=0;const candidates=[];
     const t=c.resourceUseStrategy==='custom'?c.resourcePreference/100:0,wa=(1+t)/2,wb=(1-t)/2;
-    for(let f=0;f<=maxBags;f++){
-      const bagCost=Math.max(0,f-c.fancyBagsOwned)*c.gemsPerFancyBag;
-      if(bagCost>ceiling+1e-8)continue;
-      const availableInstants=c.instantCooksOwned+Math.floor((ceiling-bagCost)/c.gemsPerInstantCook+1e-9);
-      const usefulFood=sum(c.startInventory)+f*c.ingredientsPerBag+(c.useResourceTiming?0:basicIngredients);
-      const end=Math.min(availableInstants,Math.ceil(usefulFood/c.ingredientsPerInstantCook));
-      let highestScore=-Infinity;
-      for(let instant=0;instant<=end;instant++){
-        assert(++evaluations<=400000,'The preference override search is too large. Reduce the extra-gem budget.');
-        const r=evaluateCooking(c,f,instant);
-        if(!r.feasible||r.score<c.remainingTarget||!r.collected.slice(2).every((v,i)=>v-r.used[i+2]<1e-8))continue;
-        // Do not spend additional instant cooks when they add no points.
-        if(r.score<=highestScore+1e-8)continue;
-        highestScore=r.score;
-        const plan=cookingPlan(c,f,instant,r);
-        plan.preferenceGap=Math.abs(wa*f/c.fancyBagsOwned-wb*instant/c.instantCooksOwned);
-        candidates.push(plan);
-      }
-    }
+    // Only real trade-offs: reject any combination if another feasible plan
+    // uses no more of either resource and strictly less of at least one.
+    // Plans already contain the minimum feasible instant count per bag count.
+    let fewestInstants=Infinity;
+    const candidates=plans.toSorted((a,b)=>a.a-b.a).filter(plan=>{
+      if(plan.b>=fewestInstants)return false;
+      fewestInstants=plan.b;
+      return plan.resourceGems<=ceiling+1e-8;
+    });
+    for(const plan of candidates)plan.preferenceGap=Math.abs(wa*plan.a/c.fancyBagsOwned-wb*plan.b/c.instantCooksOwned);
     assert(candidates.length,'No resource preference plan fits the extra-gem budget.');
     candidates.sort((a,b)=>Math.abs(a.preferenceGap-b.preferenceGap)>1e-10?a.preferenceGap-b.preferenceGap:a.resourceGems-b.resourceGems||(a.a+a.b)-(b.a+b.b)||a.a-b.a);
     best=candidates[0];

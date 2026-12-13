@@ -255,7 +255,7 @@ for(const budget of [0,20,60,100]){
  assert.doesNotThrow(()=>createSpreadsheet({type:'cooking',scenarios:[s]}));
 }
 const balancedOverride=calculate('cooking',{...overrideSettings,resourceUseStrategy:'proportional',allowPreferenceGemOverride:true,extraPreferenceGemBudget:0}).scenarios[0].best;
-near(balancedOverride.a/30,balancedOverride.b/50,'override can match proportions using existing stock');
+assert.ok(Math.abs(balancedOverride.a/30-balancedOverride.b/50)<.05,'override chooses a close proportion without unnecessary resources');
 assert.equal(balancedOverride.additionalPreferenceGems,0);
 const boostedOverride=calculate('cooking',{...overrideSettings,usePointsMultiplier:true,allowPreferenceGemOverride:true,extraPreferenceGemBudget:100}).scenarios[0].best;
 assert.equal(boostedOverride.multiplierGems,1085);assert.ok(boostedOverride.additionalPreferenceGems<=100);
@@ -267,3 +267,22 @@ const alreadyStartedOverride=calculate('cooking',{...overrideSettings,allowPrefe
 assert.ok(alreadyStartedOverride.best.score>=alreadyStartedOverride.config.remainingTarget);
 assert.ok(alreadyStartedOverride.best.additionalPreferenceGems<=100);
 console.log('PASS cooking-only preference override, budget limits, balanced stock use, multiplier fee separation, and remaining-event plans.');
+
+const overshootSettings={...clone(DEFAULTS.cooking),rangeMode:false,desiredCompletions:3,dailyActions:12,fancyBagsOwned:46,instantCooksOwned:20,usePointsMultiplier:true,resourceUseStrategy:'custom',resourcePreference:0,allowPreferenceGemOverride:true,extraPreferenceGemBudget:10000};
+const efficientOverride=calculate('cooking',overshootSettings).scenarios[0];
+assert.ok(efficientOverride.best.score>=15380);
+assert.ok(efficientOverride.best.score<15500,'large budget must not trigger the old 17710-point plan');
+assert.ok(efficientOverride.best.additionalPreferenceGems<615);
+// Check all smaller combinations independently, rather than mirroring the filter.
+for(const settings of [overshootSettings,{...overrideSettings,allowPreferenceGemOverride:true,extraPreferenceGemBudget:100},{...overshootSettings,useResourceTiming:true}, {...overshootSettings,usePointsMultiplier:false}]){
+ const s=calculate('cooking',settings).scenarios[0],p=s.best;
+ assert.ok(p.score>=s.config.remainingTarget);
+ assert.ok(p.additionalPreferenceGems<=settings.extraPreferenceGemBudget);
+ for(let bags=0;bags<=p.a;bags++)for(let instants=0;instants<=p.b;instants++){
+  if(bags===p.a&&instants===p.b)continue;
+  const r=evaluateCooking(s.config,bags,instants);
+  const valid=r.feasible&&r.score>=s.config.remainingTarget&&r.collected.slice(2).every((v,i)=>v-r.used[i+2]<1e-8);
+  assert.ok(!valid,`Override wasted resources: ${p.a}/${p.b} is dominated by ${bags}/${instants}`);
+ }
+}
+console.log('PASS oversized-budget regression and independent checks against all smaller resource combinations.');
