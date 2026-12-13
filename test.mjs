@@ -286,3 +286,46 @@ for(const settings of [overshootSettings,{...overrideSettings,allowPreferenceGem
  }
 }
 console.log('PASS oversized-budget regression and independent checks against all smaller resource combinations.');
+
+for(const type of ['cooking','fishing']){
+ assert.equal(DEFAULTS[type].pointCushion,0);
+ const settings={...clone(DEFAULTS[type]),rangeMode:false,pointCushion:250};
+ const s=calculate(type,settings).scenarios[0],c=s.config,p=s.best;
+ assert.equal(c.totalTarget,9230);assert.equal(c.planningTarget,9480);assert.equal(c.remainingTarget,9480);
+ assert.ok(p.score>=9480);assert.ok(c.startPoints+p.score-c.totalTarget>=250);
+ near(s.schedule.at(-1).cumulative,9480,'cushioned final checkpoint');
+ near(s.progress.at(-1).points,9480,'linear plot includes cushion');
+ const comparison=s.multiplierComparison;
+ assert.ok(comparison.with.available&&comparison.without.available);
+ assert.equal(comparison.with.multiplierGems,1085);assert.equal(comparison.without.multiplierGems,0);
+ assert.equal(comparison.with.totalGems,comparison.with.resourceGems+1085);
+ assert.equal(comparison.without.totalGems,p.totalGems);
+ const withPlan=calculate(type,{...settings,usePointsMultiplier:true}).scenarios[0].best;
+ near(comparison.with.totalGems,withPlan.totalGems,'comparison matches independent multiplier plan');
+ near(comparison.with.score,withPlan.score,'comparison matches independent score');
+ const partial=calculate(type,{...settings,pointCushion:100,remainingEventMode:true,useGameTime:false,currentRound:2,currentReward:6,pointsTowardsNextReward:100}).scenarios[0];
+ assert.equal(partial.config.startPoints,5380);assert.equal(partial.config.completionPointsNeeded,3850);assert.equal(partial.config.remainingTarget,3950);
+ near(partial.progress[0].points,5380,'starting graph checkpoint');
+ near(partial.schedule.at(-1).cumulative,9330,'partial plan cushion');
+ const active=calculate(type,{...settings,remainingEventMode:true,useGameTime:false,usePointsMultiplier:true,multiplierAlreadyPurchased:true,multiplierDaysRemaining:.75}).scenarios[0];
+ assert.equal(active.multiplierComparison.with.multiplierGems,0);
+ const expired=calculate(type,{...settings,remainingEventMode:true,useGameTime:false,usePointsMultiplier:true,multiplierAlreadyPurchased:true,multiplierDaysRemaining:0}).scenarios[0];
+ assert.equal(expired.multiplierComparison.with.available,false);
+ const done=calculate(type,{...settings,remainingEventMode:true,useGameTime:false,currentRound:2,currentReward:16,pointsTowardsNextReward:0}).scenarios[0];
+ assert.equal(done.config.appliedPointCushion,0);assert.equal(done.best.totalGems,0);
+ assert.throws(()=>prepare(type,{pointCushion:-1}),/point cushion/);
+ assert.throws(()=>prepare(type,{pointCushion:1.5}),/point cushion/);
+ const sheets=workbookSheets({type,scenarios:[s]});
+ assert.ok(sheets.some(sheet=>sheet.name==='Multiplier comparison'));
+ assert.equal(sheets[0].rows.find(row=>row[0]==='Extra point cushion')[1],250);
+ assert.doesNotThrow(()=>createSpreadsheet({type,scenarios:[s]}));
+}
+const reasonSettings={...clone(DEFAULTS.cooking),desiredCompletions:3,dailyActions:12,rangeMode:false,fancyBagsOwned:46,instantCooksOwned:20,usePointsMultiplier:true,resourceUseStrategy:'proportional'};
+const reasonPlan=calculate('cooking',reasonSettings).scenarios[0];
+assert.ok(reasonPlan.preferenceNotes.some(note=>note.includes('15 more resource gems')));
+const budgetReason=calculate('cooking',{...reasonSettings,allowPreferenceGemOverride:true,extraPreferenceGemBudget:0}).scenarios[0];
+assert.ok(budgetReason.preferenceNotes.some(note=>note.includes('above your 0-gem limit')));
+const unavailableComparison=calculate('cooking',{...clone(DEFAULTS.cooking),rangeMode:false,useEqualAmounts:true,useResourceTiming:true}).scenarios[0];
+assert.ok(unavailableComparison.best.score>=unavailableComparison.config.remainingTarget);
+assert.equal(unavailableComparison.multiplierComparison.with.available,false);
+console.log('PASS point cushions, current-point checkpoints, multiplier comparison prices, active/expired boosts, completed targets, preference explanations, and exports.');

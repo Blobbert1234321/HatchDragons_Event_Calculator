@@ -25,7 +25,7 @@ export function workbookSheets(all,selected=0){
   add('Summary',['Your plan','Value'],[
     ['Event',cooking?'Cooking':'Fishing'],['Daily actions',c.dailyActions],['Days planned',c.days],
     ['Planning from',c.remainingEventMode?'Current progress':'Event start'],['Desired completions',c.desiredCompletions],
-    ['Starting points',c.startPoints],['Total target points',c.totalTarget],['Points still needed',c.remainingTarget],['Expected future points',p.score],
+    ['Starting points',c.startPoints],['Total target points',c.totalTarget],['Planned points still needed',c.remainingTarget],['Expected future points',p.score],
     [`${a} owned`,cooking?c.fancyBagsOwned:c.fishHurriesOwned],[`${b} owned`,cooking?c.instantCooksOwned:c.goldenHooksOwned],
     [`${a} to use`,p.a],[`${b} to use`,p.b],[`${a} to buy`,p.buyA],[`${b} to buy`,p.buyB],
     ['Gems for resources',p.resourceGems],['Gems for multiplier',p.multiplierGems],['ADDITIONAL GEMS NEEDED',p.totalGems],
@@ -35,12 +35,14 @@ export function workbookSheets(all,selected=0){
     [`${a} left over`,Math.max(0,(cooking?c.fancyBagsOwned:c.fishHurriesOwned)+p.buyA-p.a)],
     [`${b} left over`,Math.max(0,(cooking?c.instantCooksOwned:c.goldenHooksOwned)+p.buyB+(cooking?0:p.result?.hooksEarned??0)-p.b)],
     ...(cooking?[['Extra-gem preference override',p.preferenceOverrideActive?'On':'Off'],['Cheapest resource gems',p.cheapestResourceGems??0],['Extra gems for preference',p.additionalPreferenceGems??0],['Extra-gem limit',c.extraPreferenceGemBudget]]:[]),
+    ['Extra point cushion',c.appliedPointCushion],['Target including cushion',c.planningTarget],['Expected point surplus',Math.max(0,c.startPoints+p.score-c.totalTarget)],
     ['Progress plan',c.useResourceTiming?'Advanced resource timing':'Steady linear pace'],
     ...(p.policy?[['Golden hook policy',p.policy]]:[])
   ],['text','decimal'],'Exported results. Change inputs on the website to calculate a new plan.');
   // Whole counts and gems remain whole; fractional expected hook use is retained.
   sheets[0].integerRows=[1,4,9,10,11,13,14,15,16,17,...(cooking?[12]:[])];
   add('Schedule',['Day',c.remainingEventMode?'Hours ahead':'Hours from start','Round','Last reward claimed','Next reward','Progress to next reward','Points this interval','Planned points earned','Total event points','Completions reached'],s.schedule.map(d=>[d.day,d.hours,d.round,d.reward,d.nextReward??'',d.progress/100,d.dailyPoints,d.pointsFromNow,d.cumulative,d.completions.map(x=>`Round ${x}`).join(', ')]),['decimal','decimal','integer','integer','integer','percent','decimal','decimal','decimal','text'],c.useResourceTiming?'Checkpoints follow the advanced timing plan.':'Steady progress targets for the selected daily activity level.');
+  if(s.multiplierComparison)add('Multiplier comparison',['Option',`${a} used`,`${b} used`,'Resource gems','Multiplier gems','Total gems','Availability'],[['Without multiplier',s.multiplierComparison.without],['With multiplier',s.multiplierComparison.with]].map(([label,plan])=>[label,plan?.available?plan.a:'',plan?.available?plan.b:'',plan?.available?plan.resourceGems:'',plan?.available?plan.multiplierGems:'',plan?.available?plan.totalGems:'',plan?.available?'Available':plan?.reason??'Unavailable']),['text','integer',cooking?'integer':'decimal','integer','integer','integer','text'],'Includes the multiplier price unless it was already purchased.');
   if(s.progress?.length)add('Progress plot',['Elapsed days','Elapsed hours','Cumulative event points'],s.progress.map(d=>[d.day,d.day*24,d.points]),['decimal','decimal','decimal'],c.useResourceTiming?(cooking?'Early cooking resources are grouped together.':'Saved pond fish first; resources spread across later fishing.'):'Linear pace toward your target.',[{x:1,y:2,title:'Event points over time',xTitle:'Elapsed hours',yTitle:'Cumulative points'}]);
   if(all.scenarios.length>1)add('Daily comparison',['Actions per day',`${a} to use`,`${b} to use`,`${a} to buy`,`${b} to buy`,'Expected points','Resource gems','Multiplier gems','Extra gems'],all.scenarios.map(r=>[r.config.dailyActions,r.best.a,r.best.b,r.best.buyA,r.best.buyB,r.best.score,r.best.resourceGems,r.best.multiplierGems,r.best.totalGems]),['integer','integer',cooking?'integer':'decimal','integer','integer','decimal','integer','integer','integer'],'Each row uses the same inventory and completion goal.',[{x:0,y:8,title:'Extra gems by daily activity',xTitle:'Actions per day',yTitle:'Extra gems'}]);
   if(cooking){
@@ -74,9 +76,9 @@ function worksheet(s,hasDrawing){
       }
       cells.push(cell(value,`${col(i)}${r}`,style));
     }
-    rows.push(`<row r="${r}" ht="${r===4?44:r<=2?34:25}" customHeight="1">${cells.join('')}</row>`);
+    rows.push(`<row r="${r}" ht="${r===4?44:r<=2?34:s.name==='Multiplier comparison'?60:25}" customHeight="1">${cells.join('')}</row>`);
   }
-  return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="${NS}" xmlns:r="${REL}"><sheetViews><sheetView workbookViewId="0" showGridLines="1"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="25"/><cols>${s.headers.map((_,i)=>`<col min="${i+1}" max="${i+1}" width="${s.name==='Summary'?(i===0?38:32):(i===0?23:21)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.join('')}</sheetData>${s.rows.length?`<autoFilter ref="A4:${last}${s.rows.length+4}"/>`:''}<mergeCells count="2"><mergeCell ref="A1:${last}1"/><mergeCell ref="A2:${last}2"/></mergeCells><pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup orientation="landscape" paperSize="9"/>${hasDrawing?'<drawing r:id="rId1"/>':''}</worksheet>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="${NS}" xmlns:r="${REL}"><sheetViews><sheetView workbookViewId="0" showGridLines="1"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="25"/><cols>${s.headers.map((_,i)=>`<col min="${i+1}" max="${i+1}" width="${s.name==='Summary'?(i===0?38:32):(s.name==='Multiplier comparison'&&i===6?60:i===0?23:21)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.join('')}</sheetData>${s.rows.length?`<autoFilter ref="A4:${last}${s.rows.length+4}"/>`:''}<mergeCells count="2"><mergeCell ref="A1:${last}1"/><mergeCell ref="A2:${last}2"/></mergeCells><pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup orientation="landscape" paperSize="9"/>${hasDrawing?'<drawing r:id="rId1"/>':''}</worksheet>`;
 }
 function chart(s,g,id){
   const series=(index,tag)=>`<c:${tag}><c:numRef><c:f>${xml(`'${s.name}'!$${col(index)}$5:$${col(index)}$${s.rows.length+4}`)}</c:f><c:numCache><c:formatCode>#,##0.0</c:formatCode><c:ptCount val="${s.rows.length}"/>${s.rows.map((r,i)=>`<c:pt idx="${i}"><c:v>${r[index]}</c:v></c:pt>`).join('')}</c:numCache></c:numRef></c:${tag}>`;

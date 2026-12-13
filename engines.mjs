@@ -7,7 +7,7 @@ export const COSTS = [
 export const INGREDIENTS = ['Mushroom','Potato','Parsnip','Fish','Meat'];
 export const COLORS = ['White','Red','Blue','Yellow','Purple'];
 export const POLICIES = ['No golden hooks','Purple only','Purple + yellow','Purple + yellow + blue','Purple + yellow + blue + red','All colors'];
-const common = {useResourceTiming:false,resourceUseStrategy:"lowestGemCost",resourcePreference:0,eventDays:7,desiredCompletions:2,dailyActions:10,remainingEventMode:false,
+const common = {pointCushion:0,useResourceTiming:false,resourceUseStrategy:"lowestGemCost",resourcePreference:0,eventDays:7,desiredCompletions:2,dailyActions:10,remainingEventMode:false,
   remainingDays:2.8,useGameTime:true,gameDaysRemaining:-1,gameDeadline:0,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
   usePointsMultiplier:false,pointsMultiplierCostGems:1085,pointsMultiplierDays:5,
   multiplierAlreadyPurchased:false,multiplierDaysRemaining:0,
@@ -86,8 +86,12 @@ export function prepare(type,input,now=Date.now()){
     c.days=c.remainingDays;
     c.startPoints=progressPoints(c.currentRound,c.currentReward,c.pointsTowardsNextReward,c.rewardPointCosts);
   }
+  number(c.pointCushion,'Extra point cushion',0,100000,true);
   c.totalTarget=sum(c.rewardPointCosts.slice(0,c.desiredCompletions).flat());
-  c.remainingTarget=Math.max(0,c.totalTarget-c.startPoints);
+  c.completionPointsNeeded=Math.max(0,c.totalTarget-c.startPoints);
+  c.appliedPointCushion=c.completionPointsNeeded>0?c.pointCushion:0;
+  c.planningTarget=c.totalTarget+c.appliedPointCushion;
+  c.remainingTarget=Math.max(0,c.planningTarget-c.startPoints);
   c.boostDays=c.usePointsMultiplier?Math.min(c.days,c.pointsMultiplierDays):0;
   c.multiplierFee=c.usePointsMultiplier?c.pointsMultiplierCostGems:0;
   // Cooking's original MATLAB script only uses already-purchased settings in FROM NOW mode.
@@ -143,7 +147,7 @@ export function prepare(type,input,now=Date.now()){
 }
 export function calculate(type,input,onProgress=()=>{}){
   assert(['cooking','fishing'].includes(type),'Unknown event.');
-  const base=prepare(type,input),activities=[];
+  const now=Date.now(),base=prepare(type,input,now),activities=[];
   if(base.rangeMode){
     number(base.rangeMin,'Range start',0,Math.floor(24/base.cooldownHours),true);
     number(base.rangeMax,'Range end',base.rangeMin,Math.floor(24/base.cooldownHours),true);
@@ -154,6 +158,21 @@ export function calculate(type,input,onProgress=()=>{}){
     const c={...base,dailyActions:n};
     onProgress({message:`Calculating ${n} daily actionsâ€¦`,fraction:i/activities.length});
     const r=type==='cooking'?findCooking(c):findFishing(c,p=>onProgress({...p,fraction:(i+p.fraction)/activities.length}));
+    if(c.remainingTarget){
+      const summary=(plan,config)=>({available:true,a:plan.a,b:plan.b,totalGems:plan.totalGems,resourceGems:plan.resourceGems,multiplierGems:plan.multiplierGems,score:plan.score,boostDays:config.boostDays});
+      const current=summary(r.best,c),key=c.usePointsMultiplier?'with':'without';
+      r.multiplierComparison={[key]:current};
+      try{
+        const alternative=prepare(type,{...clone(input),dailyActions:n,usePointsMultiplier:!c.usePointsMultiplier},now);
+        const otherKey=c.usePointsMultiplier?'without':'with';
+        onProgress({message:`Comparing multiplier cost for ${n} daily actions…`,fraction:i/activities.length});
+        if(otherKey==='with'&&!alternative.usePointsMultiplier)r.multiplierComparison.with={available:false,reason:'The previously purchased multiplier has no active time left.'};
+        else{
+          const result=type==='cooking'?findCooking(alternative):findFishing(alternative,()=>{});
+          r.multiplierComparison[otherKey]=summary(result.best,alternative);
+        }
+      }catch(error){r.multiplierComparison[c.usePointsMultiplier?'without':'with']={available:false,reason:error.message};}
+    }
     r.progress=makeProgress(c,r.best,type);r.schedule=makeSchedule(c,r.best);r.config=c;r.type=type;
     return r;
   });
@@ -304,7 +323,31 @@ function findCooking(c){
   let minI=Infinity;
   const tradeoffs=plans.toSorted((a,b)=>a.a-b.a).filter(p=>{if(p.b<minI){minI=p.b;return true;}return false;});
   if(override&&!tradeoffs.some(p=>p.a===best.a&&p.b===best.b)){tradeoffs.push(best);tradeoffs.sort((a,b)=>a.a-b.a||a.b-b.b);}
-  return {best,details,tradeoffs,bagAverages,naturalCount:epsFloor(c.days*c.dailyActions),baseline:evaluateCooking(c,0,0).score};
+  return {best,details,tradeoffs,bagAverages,naturalCount:epsFloor(c.days*c.dailyActions),baseline:evaluateCooking(c,0,0).score,preferenceNotes:cookingPreferenceNotes(c,best,tradeoffs)};
+}
+
+function cookingPreferenceNotes(c,p,tradeoffs){
+  if(c.resourceUseStrategy==='lowestGemCost')return [];
+  if(!c.fancyBagsOwned||!c.instantCooksOwned)return ['Percentage balance needs starting stock for both resources. A resource with zero starting stock cannot be balanced as a percentage.'];
+  const t=c.resourceUseStrategy==='custom'?c.resourcePreference/100:0,wa=(1+t)/2,wb=(1-t)/2;
+  const gap=plan=>Math.abs(wa*plan.a/c.fancyBagsOwned-wb*plan.b/c.instantCooksOwned);
+  if(gap(p)<1e-10)return ['This plan matches your selected resource proportions.'];
+  const notes=[];
+  const closer=tradeoffs.filter(plan=>gap(plan)<gap(p)-1e-10);
+  if(closer.length){
+    const extra=Math.min(...closer.map(plan=>plan.resourceGems-p.cheapestResourceGems));
+    if(!p.preferenceOverrideActive&&extra>1e-8)notes.push(`A closer match among efficient plans needs at least ${Math.round(extra*100)/100} more resource gems. The extra-gem override can allow that.`);
+    else if(p.preferenceOverrideActive&&extra>c.extraPreferenceGemBudget+1e-8)notes.push(`A closer match needs at least ${Math.round(extra*100)/100} extra resource gems, above your ${c.extraPreferenceGemBudget}-gem limit.`);
+    else if(!p.preferenceOverrideActive)notes.push('Without the override, the strategy protects the more heavily used supply rather than forcing the closest possible percentage match.');
+  }else notes.push('No closer match was found among plans that avoid unnecessary resource use.');
+  const reduceInstants=wb*p.b/c.instantCooksOwned>=wa*p.a/c.fancyBagsOwned;
+  if((reduceInstants?p.b:p.a)>0){
+    const smaller=evaluateCooking(c,p.a-(reduceInstants?0:1),p.b-(reduceInstants?1:0));
+    if(!smaller.feasible)notes.push('Early cooking needs enough instant-cook capacity to process the fancy ingredients during the multiplier.');
+    else if(smaller.score<c.remainingTarget-1e-8)notes.push(`One fewer ${reduceInstants?'instant cook':'fancy bag'} at the same amount of the other resource would leave the plan about ${Math.ceil(c.remainingTarget-smaller.score)} points short.`);
+    else if(smaller.collected.slice(2).some((v,i)=>v-smaller.used[i+2]>1e-8))notes.push('Fewer instant cooks would leave some parsnip, fish, or meat uncooked.');
+  }
+  return notes;
 }
 
 function fishingPhase(c,spawnCount,hooks,counter,level){
@@ -444,7 +487,18 @@ function findFishing(c,onProgress){
   const details=COLORS.map((name,i)=>({name,pointsPerFish:c.fishPointValues[i],spawned:r.spawned[i],catches:r.catches[i],
     received:r.catches[i]*c.fishPerSuccessfulCatch,starting:c.currentFishInventory[i],hooked:r.hooked[i],combos:r.combos[i],
     comboProgress:r.comboProgress[i],traded:r.traded[i],leftover:r.leftover[i],shortfall:r.leftoverShortfall[i],points:r.pointsByColor[i]}));
-  return {best,details,tradeoffs,policySummary:policyBest.filter(Boolean),naturalCount:epsFloor(c.days*c.dailyActions)};
+  return {best,details,tradeoffs,policySummary:policyBest.filter(Boolean),naturalCount:epsFloor(c.days*c.dailyActions),preferenceNotes:fishingPreferenceNotes(c,best)};
+}
+function fishingPreferenceNotes(c,p){
+  if(c.resourceUseStrategy==='lowestGemCost')return [];
+  if(!c.fishHurriesOwned||!c.goldenHooksOwned)return ['Percentage balance needs starting stock for both resources.'];
+  const notes=['Hook percentages account for combo rewards, so hooks used and starting hooks depleted can differ.'];
+  if(c.maxHookPriorityLevel===0)notes.push('Golden hooks are disabled by your hook-color settings.');
+  else if(!c.allowGoldenHookPurchases)notes.push('Hook purchases are disabled; the plan is limited to owned and combo-earned hooks.');
+  if(p.a>0){const smaller=simulateFishing(c,p.a-1,p.allowance,p.level);if(smaller.score<c.remainingTarget-1e-8)notes.push(`One fewer hurry with the same initial hook allowance would leave the plan about ${Math.ceil(c.remainingTarget-smaller.score)} points short.`);}
+  if(p.allowance>0){const smaller=simulateFishing(c,p.a,p.allowance-1,p.level);if(smaller.score<c.remainingTarget-1e-8)notes.push('Reducing the initial hook allowance would leave this hurry count short of the target.');}
+  notes.push('Resource preferences apply among plans with the lowest extra gem cost. Catch rates and combo rewards limit the available combinations.');
+  return notes;
 }
 export function ordinal(n){const m=n%100;return `${n}${m>=11&&m<=13?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th')}`;}
 export function plannedPointsAt(c,p,day,afterBurst=true){
@@ -479,7 +533,7 @@ export function makeSchedule(c,p){
   let previous=thresholds.filter(v=>v<=c.startPoints+1e-9).length,previousPoints=0;
   return hours.map((hour,i)=>{
     const added=Math.min(c.remainingTarget,plannedPointsAt(c,p,hour/24));
-    const cumulative=i===hours.length-1?c.totalTarget:c.startPoints+added;
+    const cumulative=i===hours.length-1?c.planningTarget:c.startPoints+added;
     const claimed=thresholds.filter(v=>v<=cumulative+1e-9).length;
     const reward=claimed?(claimed-1)%16+1:0,round=claimed?Math.floor((claimed-1)/16)+1:1;
     const nextReward=claimed<costs.length?claimed%16+1:null;
