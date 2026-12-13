@@ -283,15 +283,6 @@ function renderResults(){
   }
   if(p.preferenceOverrideActive){html+=block('Extra spending for your preference','The multiplier fee is separate.',table(['Resource gem cost','Gems'],[['Cheapest plan',num(p.cheapestResourceGems)],['Selected plan',num(p.resourceGems)],['Extra for preference',num(p.additionalPreferenceGems)],['Your extra-gem limit',num(c.extraPreferenceGemBudget)]])+`<p class="block-note">Total resource use is compared with your starting stock. Purchases can take that above 100%. ${p.additionalPreferenceGems>0?'This recommendation spends extra gems to better match your preference.':'No extra gems are needed for this recommendation.'}</p>`);}
   if(!cooking&&!done){
-    const hooksAvailable=c.goldenHooksOwned+p.buyB+p.result.hooksEarned;
-    html+=block('Your golden hooks','You only buy the hooks needed after accounting for your stock and expected combo rewards.',table(['Golden hooks','Amount'],[
-      ['Already owned',num(c.goldenHooksOwned)],
-      ['To buy',integer(p.buyB)],
-      ['Expected from combos',num(p.result.hooksEarned)],
-      ['Total expected available',num(hooksAvailable)],
-      ['Expected to use',num(p.b)],
-      ['Expected left over',num(Math.max(0,hooksAvailable-p.b))]
-    ])+`<p class="block-note">The plan uses combo-earned hooks as they become available. Resources from event reward milestones aren’t included.</p>`);
     if(s.details.some(d=>d.shortfall>1e-8))html+='<p class="warn-note">Some expected leftover reserves exceed the available fish. Those fish types contribute no trade points until their reserve is covered.</p>';
   }
   if(!done){
