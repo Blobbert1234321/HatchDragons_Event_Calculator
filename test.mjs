@@ -209,3 +209,30 @@ assert.ok(spreadB.regularEarly>spreadA.regularEarly,'Hurry points belong to the 
 const noPond=prepare('fishing',{...clone(DEFAULTS.fishing),useResourceTiming:true,usePointsMultiplier:true,remainingEventMode:true,useGameTime:false,remainingDays:2,currentPondFish:0});
 near(simulateFishing(noPond,10,50,5).initialPoints,0,'No artificial resource burst when the pond is empty');
 console.log('PASS fishing resources spread after pond catch, reserved hooks, and no forced early resource burst.');
+
+// Ordinary multiplier play must allow fancy food to use free cooking.
+const freeFancy=prepare('cooking',{...clone(DEFAULTS.cooking),eventDays:1,dailyActions:1,usePointsMultiplier:true,ingredientsPerBag:5,basicBagPercentages:[100,0,0,0,0],fancyBagPercentages:[0,0,0,0,100],bonusEnabled:[false,false,false,false,false],freeBonusRoundsPerIngredient:0});
+const freelyCooked=evaluateCooking(freeFancy,1,0);
+near(freelyCooked.score,5*28*1.5,'fancy food cooked free during multiplier');
+near(freelyCooked.used[4],5,'all fancy meat cooked free');
+assert.equal(evaluateCooking({...freeFancy,useResourceTiming:true},1,0).feasible,false,'early cooking still reserves instant capacity');
+const stockSettings={...clone(DEFAULTS.cooking),desiredCompletions:3,dailyActions:12,fancyBagsOwned:100,instantCooksOwned:20,usePointsMultiplier:true,rangeMode:false};
+const stockResults=[];
+for(const [strategy,preference] of [['lowestGemCost',0],['proportional',0],['custom',-100],['custom',100]]){
+ const s=calculate('cooking',{...stockSettings,resourceUseStrategy:strategy,resourcePreference:preference}).scenarios[0],p=s.best;
+ stockResults.push(p);
+ assert.equal(p.buyA,0);assert.equal(p.buyB,0);assert.equal(p.totalGems,1085);
+ assert.ok(p.score>=15380);assert.ok(s.details.slice(2).every(d=>d.leftover<1e-8));
+ near(s.details.reduce((total,d)=>total+d.points,0),p.score,'corrected stock points reconcile');
+}
+assert.ok(stockResults[2].a>stockResults[3].a && stockResults[2].b<stockResults[3].b,'custom extremes must offer different ordinary-mode plans');
+const expandedBound=calculate('cooking',{...clone(DEFAULTS.cooking),rangeMode:false,dailyActions:0,fancyBagsOwned:200,instantCooksOwned:200,bonusEnabled:[false,false,false,false,false],resourceUseStrategy:'custom',resourcePreference:-100}).scenarios[0].best;
+assert.equal(expandedBound.a,80);assert.equal(expandedBound.b,90);
+console.log('PASS free cooking of fancy food during multiplier, shared user settings, preference differences, and extended bag search.');
+
+const correctedStockCases=JSON.parse(fs.readFileSync(new URL('./test-data/cooking-multiplier-stock.json',import.meta.url),'utf8'));
+for(const item of correctedStockCases){
+ const p=calculate('cooking',{...clone(DEFAULTS.cooking),...item.settings}).scenarios[0].best;
+ for(const [key,value] of Object.entries(item.expected))near(key==='gems'?p.totalGems:p[key],value,`corrected MATLAB stock ${item.name} ${key}`);
+}
+console.log('PASS corrected MATLAB parity for all four shared-stock strategies.');

@@ -1,0 +1,82 @@
+[
+  {
+    "name": "lowest",
+    "settings": {
+      "desiredCompletions": 3,
+      "dailyActions": 12,
+      "fancyBagsOwned": 100,
+      "instantCooksOwned": 20,
+      "usePointsMultiplier": true,
+      "rangeMode": false,
+      "freeBonusRoundsPerIngredient": 4,
+      "resourceUseStrategy": "lowestGemCost",
+      "resourcePreference": 0
+    },
+    "expected": {
+      "a": 53,
+      "b": 20,
+      "gems": 1085,
+      "score": 15401.580393905102
+    }
+  },
+  {
+    "name": "proportional",
+    "settings": {
+      "desiredCompletions": 3,
+      "dailyActions": 12,
+      "fancyBagsOwned": 100,
+      "instantCooksOwned": 20,
+      "usePointsMultiplier": true,
+      "rangeMode": false,
+      "freeBonusRoundsPerIngredient": 4,
+      "resourceUseStrategy": "proportional",
+      "resourcePreference": 0
+    },
+    "expected": {
+      "a": 57,
+      "b": 18,
+      "gems": 1085,
+      "score": 15393.865993905103
+    }
+  },
+  {
+    "name": "bags",
+    "settings": {
+      "desiredCompletions": 3,
+      "dailyActions": 12,
+      "fancyBagsOwned": 100,
+      "instantCooksOwned": 20,
+      "usePointsMultiplier": true,
+      "rangeMode": false,
+      "freeBonusRoundsPerIngredient": 4,
+      "resourceUseStrategy": "custom",
+      "resourcePreference": -100
+    },
+    "expected": {
+      "a": 57,
+      "b": 18,
+      "gems": 1085,
+      "score": 15393.865993905103
+    }
+  },
+  {
+    "name": "instants",
+    "settings": {
+      "desiredCompletions": 3,
+      "dailyActions": 12,
+      "fancyBagsOwned": 100,
+      "instantCooksOwned": 20,
+      "usePointsMultiplier": true,
+      "rangeMode": false,
+      "freeBonusRoundsPerIngredient": 4,
+      "resourceUseStrategy": "custom",
+      "resourcePreference": 100
+    },
+    "expected": {
+      "a": 53,
+      "b": 20,
+      "gems": 1085,
+      "score": 15401.580393905102
+    }
+  }
+]

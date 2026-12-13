@@ -180,17 +180,17 @@ export function evaluateCooking(c,bags,instants){
     r=cookSlots(collected,totalCooks*c.ingredientsPerCook,slots,quota,c);
     r.multiplierExtra=zeros();r.boostedUsed=zeros();r.earlyPoints=0;r.latePoints=sum(r.earned);
   }else{
-    if(slots+1e-8<sum(fancy))return {feasible:false,score:-Infinity,used:zeros()};
+    // Normal play pools both bag types. Fancy ingredients can use free
+    // cooking slots; only the separate early-resource mode requires instants.
     const earlyBags=epsFloor(c.boostDays*c.dailyActions),earlyCooks=epsFloor(c.boostDays*c.dailyActions);
-    const earlyCollected=add(c.startInventory,scale(BASIC,earlyBags*c.ingredientsPerBag));
-    const early=cookSlots(earlyCollected,earlyCooks*c.ingredientsPerCook,Math.max(0,slots-sum(fancy)),quota*c.boostDays/c.days,c);
+    const earlyCollected=add(add(c.startInventory,scale(BASIC,earlyBags*c.ingredientsPerBag)),fancy);
+    const early=cookSlots(earlyCollected,earlyCooks*c.ingredientsPerCook,slots,quota*c.boostDays/c.days,c);
     const lateCollected=add(scale(BASIC,(totalBags-earlyBags)*c.ingredientsPerBag),earlyCollected.map((v,i)=>Math.max(0,v-early.used[i])));
     const late=cookSlots(lateCollected,(totalCooks-earlyCooks)*c.ingredientsPerCook,0,quota*(c.days-c.boostDays)/c.days,c);
-    const fancyEarned=fancy.map((v,i)=>v*(BASE[i]+BONUS[i]*c.bonusEnabled[i]));
-    r={used:add(add(fancy,early.used),late.used),boostedUsed:add(fancy,early.used),
-      freeBonus:add(early.freeBonus,late.freeBonus),instantBonus:add(fancy.map((v,i)=>v*c.bonusEnabled[i]),early.instantBonus),
-      multiplierExtra:scale(add(fancyEarned,early.earned),.5),earned:add(scale(add(fancyEarned,early.earned),1.5),late.earned),
-      earlyPoints:sum(add(fancyEarned,early.earned))*1.5,latePoints:sum(late.earned)};
+    r={used:add(early.used,late.used),boostedUsed:early.used,
+      freeBonus:add(early.freeBonus,late.freeBonus),instantBonus:early.instantBonus,
+      multiplierExtra:scale(early.earned,.5),earned:add(scale(early.earned,1.5),late.earned),
+      earlyPoints:sum(early.earned)*1.5,latePoints:sum(late.earned)};
   }
   r.feasible=true;r.score=sum(r.earned);r.collected=collected;
   return r;
@@ -245,7 +245,11 @@ function findCooking(c){
   if(c.remainingTarget===0)return {best:{a:0,b:0,buyA:0,buyB:0,resourceGems:0,multiplierGems:0,totalGems:0,score:0,earlyPoints:0,latePoints:0},details:[],tradeoffs:[],bagAverages};
   const basicIngredients=epsFloor(c.days*c.dailyActions)*c.ingredientsPerBag;
   const freeCapacity=epsFloor(c.days*c.dailyActions)*c.ingredientsPerCook;
-  let maxFancy=Math.ceil(c.remainingTarget/(c.ingredientsPerBag*averageFancy));
+  // Once required higher-tier food alone covers the target, extra bags
+  // cannot lower the cooking capacity needed to use all of that food.
+  const requiredMean=sum(FANCY.slice(2).map((v,i)=>v*BASE[i+2]));
+  const boundMean=requiredMean||Math.max(...FANCY.map((v,i)=>v*BASE[i]));
+  let maxFancy=Math.ceil(c.remainingTarget/(c.ingredientsPerBag*boundMean));
   if(c.useEqualAmounts)maxFancy=Math.max(maxFancy,Math.ceil(Math.max(0,c.remainingTarget/averageFancy-freeCapacity)/c.ingredientsPerInstantCook));
   assert(maxFancy<=3000,'This search is too large. Reduce the target or check resource values.');
   const plans=[];
@@ -259,7 +263,7 @@ function findCooking(c){
       }
     }
   }
-  assert(plans.length,'No plan fits these settings. Equal resource use can conflict with instant-cooking all fancy food during the multiplier. Turn off equal amounts or increase daily actions.');
+  assert(plans.length,'No plan fits these settings. Equal resource use can conflict with the available ingredients and cooking capacity. Turn off equal amounts or increase daily actions.');
   plans.sort((a,b)=>a.totalGems-b.totalGems||(a.preferenceRank[0]??0)-(b.preferenceRank[0]??0)||(a.preferenceRank[1]??0)-(b.preferenceRank[1]??0)||(a.a+a.b)-(b.a+b.b)||a.a-b.a);
   const best=plans[0],r=best.result;
   const details=INGREDIENTS.map((name,i)=>{
