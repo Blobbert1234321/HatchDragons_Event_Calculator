@@ -34,7 +34,6 @@ export function workbookSheets(all,selected=0){
     ...(c.resourceUseStrategy==='custom'?[['Resource preference (-100 to +100)',c.resourcePreference]]:[]),
     [`${a} left over`,Math.max(0,(cooking?c.fancyBagsOwned:c.fishHurriesOwned)+p.buyA-p.a)],
     [`${b} left over`,Math.max(0,(cooking?c.instantCooksOwned:c.goldenHooksOwned)+p.buyB+(cooking?0:p.result?.hooksEarned??0)-p.b)],
-    ...(cooking?[['Extra-gem preference override',p.preferenceOverrideActive?'On':'Off'],['Cheapest resource gems',p.cheapestResourceGems??0],['Extra gems for preference',p.additionalPreferenceGems??0],['Extra-gem limit',c.extraPreferenceGemBudget]]:[]),
     ['Extra point cushion',c.appliedPointCushion],['Target including cushion',c.planningTarget],['Expected point surplus',Math.max(0,c.startPoints+p.score-c.totalTarget)],
     ['Progress plan',c.useResourceTiming?'Advanced resource timing':'Steady linear pace'],
     ...(p.policy?[['Golden hook policy',p.policy]]:[]),
