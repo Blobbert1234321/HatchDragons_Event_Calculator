@@ -290,3 +290,23 @@ const unavailableComparison=calculate('cooking',{...clone(DEFAULTS.cooking),rang
 assert.ok(unavailableComparison.best.score>=unavailableComparison.config.remainingTarget);
 assert.equal(unavailableComparison.multiplierComparison.with.available,false);
 console.log('PASS point cushions, current-point checkpoints, multiplier comparison prices, active/expired boosts, completed targets, preference explanations, and exports.');
+
+// Per-ingredient regular bonus counts must share free capacity and exclude instants.
+{
+ const settings={...clone(DEFAULTS.cooking),rangeMode:false,regularBonusIngredientCounts:[0,1,2,3,4]};
+ const c=prepare('cooking',settings),r=evaluateCooking(c,10,20);
+ assert.deepEqual(c.regularBonusQuota,[0,1,2,3,4]);
+ r.freeBonus.forEach((v,i)=>assert.ok(v<=i+1e-8));
+ assert.ok(r.instantBonus.reduce((a,b)=>a+b,0)>0,'Instant bonuses remain separate from regular quotas');
+ const zero=prepare('cooking',{...settings,regularBonusIngredientCounts:[0,0,0,0,0]});
+ const zr=evaluateCooking(zero,10,20);
+ assert.equal(zr.freeBonus.reduce((a,b)=>a+b,0),0);
+ assert.ok(zr.instantBonus.reduce((a,b)=>a+b,0)>0);
+ const remaining=prepare('cooking',{...settings,remainingEventMode:true,useGameTime:false,remainingDays:2,remainingRegularBonusIngredientCounts:[5,4,3,2,1],currentIngredientInventory:[1,2,3,4,5]});
+ assert.deepEqual(remaining.regularBonusQuota,[5,4,3,2,1]);assert.deepEqual(remaining.startInventory,[1,2,3,4,5]);
+ assert.deepEqual(prepare('cooking',{...settings,currentIngredientInventory:[1,2,3,4,5]}).startInventory,[0,0,0,0,0]);
+ const boosted=prepare('cooking',{...settings,usePointsMultiplier:true});
+ evaluateCooking(boosted,10,20).freeBonus.forEach((v,i)=>assert.ok(v<=i+1e-8));
+ assert.throws(()=>prepare('cooking',{...settings,regularBonusIngredientCounts:[0,1,2,3,1.5]}));
+}
+console.log('PASS editable per-ingredient regular bonus quotas, separate instant bonuses, multiplier periods, and inventory modes.');

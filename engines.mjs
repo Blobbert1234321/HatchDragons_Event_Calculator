@@ -18,6 +18,7 @@ export const DEFAULTS = {
     basicBagPercentages:[38.53,25.55,18.54,11.64,5.73],fancyBagPercentages:[0,7.49,42.75,27.54,22.22],
     fancyBagsOwned:0,instantCooksOwned:0,useEqualAmounts:false,gemsPerFancyBag:20,gemsPerInstantCook:25,
     freeBonusRoundsPerIngredient:4,remainingFreeBonusRoundsPerIngredient:3,
+    regularBonusIngredientCounts:[-1,-1,-1,-1,-1],remainingRegularBonusIngredientCounts:[-1,-1,-1,-1,-1],
     currentIngredientInventory:[0,0,0,0,0],bonusEnabled:[true,true,true,true,true]},
   fishing:{...common,currentPondFish:0,fishPerSpawn:5,fishPerSuccessfulCatch:2,fishHurriesOwned:0,goldenHooksOwned:0,
     gemsPerFishHurry:30,gemsPerGoldenHook:10,fishPointValues:[6,8,10,12,14],
@@ -120,6 +121,9 @@ export function prepare(type,input,now=Date.now()){
     assert(Array.isArray(c.bonusEnabled)&&c.bonusEnabled.length===5&&c.bonusEnabled.every(v=>typeof v==='boolean'),'Select ingredient bonuses.');
     c.startInventory=c.remainingEventMode?c.currentIngredientInventory:zeros();
     c.freeRounds=c.remainingEventMode?c.remainingFreeBonusRoundsPerIngredient:c.freeBonusRoundsPerIngredient;
+    for(const key of ['regularBonusIngredientCounts','remainingRegularBonusIngredientCounts'])vector(c[key],'Regular-cook bonus ingredients',5,-1,100000,true);
+    const selectedCounts=c.remainingEventMode?c.remainingRegularBonusIngredientCounts:c.regularBonusIngredientCounts;
+    c.regularBonusQuota=selectedCounts.map(v=>v<0?c.freeRounds*c.ingredientsPerCook:v);
   }else{
     number(c.currentPondFish,'Uncaught fish in pond',0,10000,true);
     for(const key of ['fishPerSpawn','fishPerSuccessfulCatch'])number(c[key],key,1,100,true);
@@ -184,7 +188,7 @@ function cookSlots(collected,freeCapacity,instantCapacity,quota,c){
   const cookingPriority=[0,1,2,3,4].sort((a,b)=>BASE[b]-BASE[a]);
   for(const i of cookingPriority){used[i]=Math.min(collected[i],Math.max(0,capacity));capacity-=used[i];}
   const priority=[0,1,2,3,4].sort((a,b)=>BONUS[b]*enabled[b]-BONUS[a]*enabled[a]);
-  for(const i of priority)if(enabled[i]){freeBonus[i]=Math.min(used[i],quota,freeCapacity);freeCapacity-=freeBonus[i];}
+  for(const i of priority)if(enabled[i]){freeBonus[i]=Math.min(used[i],Array.isArray(quota)?quota[i]:quota,freeCapacity);freeCapacity-=freeBonus[i];}
   for(const i of priority)if(enabled[i]){instantBonus[i]=Math.min(used[i]-freeBonus[i],instantCapacity);instantCapacity-=instantBonus[i];}
   const earned=used.map((v,i)=>v*BASE[i]+(freeBonus[i]+instantBonus[i])*BONUS[i]);
   return {used,freeBonus,instantBonus,earned};
@@ -194,7 +198,7 @@ export function evaluateCooking(c,bags,instants){
   const BASE=c.baseIngredientPoints,BONUS=c.bonusPoints,BASIC=c.basicRates,FANCY=c.fancyRates;
   const totalBags=epsFloor(c.days*c.dailyActions),totalCooks=epsFloor(c.days*c.dailyActions);
   const fancy=scale(FANCY,bags*c.ingredientsPerBag),slots=instants*c.ingredientsPerInstantCook;
-  const quota=c.freeRounds*c.ingredientsPerCook;
+  const quota=c.regularBonusQuota??Array(5).fill(c.freeRounds*c.ingredientsPerCook);
   const collected=add(add(c.startInventory,scale(BASIC,totalBags*c.ingredientsPerBag)),fancy);
   let r;
   if(!c.usePointsMultiplier){
@@ -205,9 +209,9 @@ export function evaluateCooking(c,bags,instants){
     // cooking slots; only the separate early-resource mode requires instants.
     const earlyBags=epsFloor(c.boostDays*c.dailyActions),earlyCooks=epsFloor(c.boostDays*c.dailyActions);
     const earlyCollected=add(add(c.startInventory,scale(BASIC,earlyBags*c.ingredientsPerBag)),fancy);
-    const early=cookSlots(earlyCollected,earlyCooks*c.ingredientsPerCook,slots,quota*c.boostDays/c.days,c);
+    const early=cookSlots(earlyCollected,earlyCooks*c.ingredientsPerCook,slots,scale(quota,c.boostDays/c.days),c);
     const lateCollected=add(scale(BASIC,(totalBags-earlyBags)*c.ingredientsPerBag),earlyCollected.map((v,i)=>Math.max(0,v-early.used[i])));
-    const late=cookSlots(lateCollected,(totalCooks-earlyCooks)*c.ingredientsPerCook,0,quota*(c.days-c.boostDays)/c.days,c);
+    const late=cookSlots(lateCollected,(totalCooks-earlyCooks)*c.ingredientsPerCook,0,scale(quota,(c.days-c.boostDays)/c.days),c);
     r={used:add(early.used,late.used),boostedUsed:early.used,
       freeBonus:add(early.freeBonus,late.freeBonus),instantBonus:early.instantBonus,
       multiplierExtra:scale(early.earned,.5),earned:add(scale(early.earned,1.5),late.earned),
@@ -220,7 +224,7 @@ function evaluateTimedCooking(c,bags,instants){
   const fancy=scale(c.fancyRates,bags*c.ingredientsPerBag),slots=instants*c.ingredientsPerInstantCook;
   if(c.usePointsMultiplier&&slots+1e-8<sum(fancy))return {feasible:false,score:-Infinity,used:zeros()};
   const total=epsFloor(c.days*c.dailyActions),early=c.usePointsMultiplier?epsFloor(c.boostDays*c.dailyActions):0;
-  const quota=c.freeRounds*c.ingredientsPerCook;
+  const quota=c.regularBonusQuota??Array(5).fill(c.freeRounds*c.ingredientsPerCook);
   const initial=add(c.startInventory,fancy);
   let burst=cookSlots(initial,0,slots,0,c);
   if(c.usePointsMultiplier){
@@ -231,9 +235,9 @@ function evaluateTimedCooking(c,bags,instants){
   }
   const carry=initial.map((v,i)=>Math.max(0,v-burst.used[i]));
   const earlyFood=add(carry,scale(c.basicRates,early*c.ingredientsPerBag));
-  const first=cookSlots(earlyFood,early*c.ingredientsPerCook,0,quota*c.boostDays/c.days,c);
+  const first=cookSlots(earlyFood,early*c.ingredientsPerCook,0,scale(quota,c.boostDays/c.days),c);
   const lastFood=add(earlyFood.map((v,i)=>Math.max(0,v-first.used[i])),scale(c.basicRates,(total-early)*c.ingredientsPerBag));
-  const last=cookSlots(lastFood,(total-early)*c.ingredientsPerCook,0,quota*(c.days-c.boostDays)/c.days,c);
+  const last=cookSlots(lastFood,(total-early)*c.ingredientsPerCook,0,scale(quota,(c.days-c.boostDays)/c.days),c);
   const boost=c.usePointsMultiplier?1.5:1;
   const initialPoints=sum(burst.earned)*boost,regularEarly=sum(first.earned)*boost,regularLate=sum(last.earned);
   const baseEarned=add(add(burst.earned,first.earned),last.earned);
