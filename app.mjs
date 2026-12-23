@@ -6,7 +6,7 @@ const num=(n,d=2)=>Number.isFinite(n)?new Intl.NumberFormat('en-US',{maximumFrac
 const integer=n=>num(n,0);
 const states={cooking:clone(DEFAULTS.cooking),fishing:clone(DEFAULTS.fishing)};
 const cache={},signatures={};
-let eventType='cooking',worker=null,jobType=null,activeScenario=0,toastTimer;
+let eventType='cooking',worker=null,jobType=null,activeScenario=0,toastTimer,comparisonJob=null;
 function mergeSettings(type,incoming){
   const clean=clone(DEFAULTS[type]);
   if(incoming&&typeof incoming==='object')incoming=refreshStoredDefaults(type,incoming);
@@ -175,7 +175,8 @@ form.addEventListener('input',e=>{
 });
 form.addEventListener('change',e=>{if(e.target.tagName==='SELECT')e.target.dispatchEvent(new Event('input',{bubbles:true}));});
 function markStale(){if(cache[eventType]){$('#result-state').textContent='Settings changed. Calculate to update';$('#result-state').classList.add('stale');const banner=$('#results-stale');if(banner)banner.hidden=false;$('#export-button').disabled=true;}}
-function stopJob(){if(worker)worker.terminate();worker=null;jobType=null;$('#busy-panel').hidden=true;$('#calculate-button').innerHTML='Calculate my plan <span aria-hidden="true">✦</span>';}
+function stopComparison(){if(comparisonJob){comparisonJob.task.terminate();comparisonJob.scenario.comparisonLoading=false;comparisonJob=null;}}
+function stopJob(){stopComparison();if(worker)worker.terminate();worker=null;jobType=null;$('#busy-panel').hidden=true;$('#calculate-button').innerHTML='Calculate my plan <span aria-hidden="true">✦</span>';}
 function runCalculation(e){
   e?.preventDefault();if(worker){stopJob();markStale();return;}
   const invalid=[...form.querySelectorAll('input,select')].find(el=>!el.disabled&&!el.closest('[hidden]')&&!el.checkValidity());
@@ -201,13 +202,13 @@ function showError(message){$('#error-message').textContent=message;$('#error-me
 function showToast(text){clearTimeout(toastTimer);$('#toast').textContent=text;$('#toast').hidden=false;toastTimer=setTimeout(()=>{$('#toast').hidden=true;},4500);}
 function switchEvent(type){
   if(type===eventType&&form.children.length)return;
-  if(worker)stopJob();eventType=type;
+  if(worker)stopJob();stopComparison();eventType=type;
   activeScenario=Math.max(0,cache[type]?.scenarios.findIndex(s=>s.config.dailyActions===states[type].dailyActions)??0);
   $('#error-message').hidden=true;
   document.querySelectorAll('[data-event]').forEach(button=>{const active=button.dataset.event===type;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
   $('#calculator-panel').setAttribute('aria-labelledby',`tab-${type}`);
   renderForm();
-  if(cache[type]){renderResults();if(signatures[type]!==JSON.stringify(states[type]))markStale();}
+  if(cache[type]){loadSelectedMultiplierComparison();renderResults();if(signatures[type]!==JSON.stringify(states[type]))markStale();}
   else{$('#results').innerHTML='<div class="empty-state"><span class="empty-symbol" aria-hidden="true">✦</span><h2>Let’s plan your event.</h2><p>Calculate your settings to see resources, gem costs, and reward targets.</p></div>';runCalculation();}
 }
 document.querySelectorAll('[data-event]').forEach(button=>{
@@ -267,6 +268,25 @@ function timingAdvice(s){
   }
   return block('How to follow this plan','Suggested timing for the advanced plan.',`<div class="advanced-body"><ul class="timing-advice">${lines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul></div>`);
 }
+function loadSelectedMultiplierComparison(){
+  if(eventType!=='fishing')return;
+  const type=eventType,all=cache[type],s=all?.scenarios[activeScenario];
+  if(comparisonJob?.scenario!==s)stopComparison();
+  if(!s||!s.config.remainingTarget||s.multiplierComparison||s.comparisonLoading)return;
+  s.comparisonLoading=true;
+  const task=new Worker('./worker.mjs',{type:'module'});
+  comparisonJob={task,scenario:s};
+  const finish=()=>{task.terminate();s.comparisonLoading=false;if(comparisonJob?.task===task)comparisonJob=null;};
+  task.onmessage=({data})=>{
+    if(data.progress)return;
+    finish();
+    if(data.result)s.multiplierComparison=data.result.scenarios[0].multiplierComparison;
+    else s.comparisonError=data.error||'Could not compare multiplier costs.';
+    if(cache[type]===all&&eventType===type){renderResults();if(signatures[type]!==JSON.stringify(states[type]))markStale();}
+  };
+  task.onerror=()=>{finish();s.comparisonError='Could not compare multiplier costs.';if(cache[type]===all&&eventType===type)renderResults();};
+  task.postMessage({type,settings:{...clone(s.config),rangeMode:false}});
+}
 function renderResults(){
   const all=cache[eventType];if(!all)return;
   const s=all.scenarios[activeScenario],c=s.config,p=s.best,cooking=eventType==='cooking';
@@ -288,6 +308,7 @@ function renderResults(){
     if(withBoost?.available&&without?.available){const difference=without.totalGems-withBoost.totalGems;note=difference>0?`The multiplier needs ${num(difference)} fewer additional gems, including its purchase price.`:difference<0?`Skipping the multiplier needs ${num(-difference)} fewer additional gems.`:'Both options need the same additional gems.';}
     html+=block('Multiplier cost comparison','Same goal, cushion, inventory, activity, and resource strategy.',table(['Option',cooking?'Fancy bags':'Fish hurries',cooking?'Instants':'Hooks used','Resource gems','Multiplier gems','Total gems'],rows.map(([label,plan])=>plan?.available?[label,num(plan.a),num(plan.b),num(plan.resourceGems),num(plan.multiplierGems),num(plan.totalGems)]:[label,'Unavailable','N/A','N/A','N/A','N/A']))+`<p class="block-note" style="padding-top:12px">${esc(note)}${rows.filter(([,plan])=>!plan?.available).map(([label,plan])=>` ${esc(label)}: ${esc(plan?.reason??'No feasible plan.')}`).join('')}${c.multiplierAlreadyPurchased&&withBoost?.available&&withBoost.multiplierGems===0?' An already purchased multiplier is not charged again; this compares future spending.':''}</p>`);
   }
+  if(!cooking&&!done&&!s.multiplierComparison)html+=block('Multiplier cost comparison',s.comparisonError||'Comparing multiplier costs for this activity level…','<p class="block-note">Your recommended plan and daily activity results are ready.</p>');
   if(s.preferenceNotes?.length){html+=block('Why this resource mix?','What limits a closer match.',`<div class="advanced-body"><ul class="timing-advice">${s.preferenceNotes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul></div>`);}
   if(!done){
     const ownedA=cooking?c.fancyBagsOwned:c.fishHurriesOwned,ownedB=cooking?c.instantCooksOwned:c.goldenHooksOwned;
@@ -325,7 +346,7 @@ function renderResults(){
   html+=`<section class="result-block"><details class="details-toggle"><summary>What this assumes</summary><div class="advanced-body">${assumptions(eventType)}</div></details></section>`;
   $('#results').innerHTML=html;
   $('#refresh-results')?.addEventListener('click',()=>{if(worker)stopJob();runCalculation();});
-  $('#scenario-select')?.addEventListener('change',e=>{activeScenario=Number(e.target.value);renderResults();if(signatures[eventType]!==JSON.stringify(states[eventType]))markStale();});
+  $('#scenario-select')?.addEventListener('change',e=>{activeScenario=Number(e.target.value);loadSelectedMultiplierComparison();renderResults();if(signatures[eventType]!==JSON.stringify(states[eventType]))markStale();});
   attachTooltips();
 }
 function assumptions(type){return type==='cooking'?`<p class="helper">All six ingredients from each bag are kept. The calculator uses higher-point ingredients first and saves some for bonuses. If the multiplier is enabled, fancy bags and instant cooks are used before it expires.</p>`:`<p class="helper">Each catch gives two fish. The calculator includes combo rewards and uses golden hooks on higher-value fish first. Fish entered as leftovers don’t count toward your points.</p>`;}

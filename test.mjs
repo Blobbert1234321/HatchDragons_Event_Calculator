@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {calculate,refreshStoredDefaults,DEFAULTS as ENGINE_DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
+import {calculate,createFishingSearchEvaluator,refreshStoredDefaults,DEFAULTS as ENGINE_DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
 import {createSpreadsheet,workbookSheets} from './spreadsheet.mjs';
 // Existing MATLAB fixtures exercise the legacy fixed-batch assumptions.
 const DEFAULTS=clone(ENGINE_DEFAULTS);DEFAULTS.cooking.bonusPeriodUsePercentage=-1;
@@ -365,3 +365,20 @@ for(const type of ['cooking','fishing']){
 }
 assert.equal(progressPoints(10,16,0),87125);
 console.log('PASS exact ten-round costs, default migration, custom costs, all completion targets, round-10 progress, schedules, and exports.');
+
+// The lightweight search evaluator must match the full reporting simulation.
+for(const timed of [false,true])for(const boost of [false,true]){
+ const c=prepare('fishing',{...clone(ENGINE_DEFAULTS.fishing),rangeMode:false,useResourceTiming:timed,usePointsMultiplier:boost,remainingEventMode:true,useGameTime:false,remainingDays:2.8,currentPondFish:37,currentFishInventory:[2,8,3,7,4],expectedLeftoverFish:[3,1,4,2,5],currentComboProgress:[7,5,4,3,2]});
+ const evaluate=createFishingSearchEvaluator(c);
+ for(let h=0;h<=20;h+=4)for(const hooks of [0,1,7,40,300,1e12])for(let level=0;level<=5;level++){
+  const full=simulateFishing(c,h,hooks,level),fast=evaluate(h,hooks,level);
+  near(fast.score,full.score,'search score parity');near(fast.hooksUsed,full.hooksUsed,'search hook-use parity');near(fast.hooksEarned,full.hooksEarned,'search earned-hooks parity');
+ }
+}
+const lazyRange=calculate('fishing',{...clone(ENGINE_DEFAULTS.fishing),desiredCompletions:1,rangeMin:12,rangeMax:14,dailyActions:13});
+assert.deepEqual(lazyRange.scenarios.filter(s=>s.multiplierComparison).map(s=>s.config.dailyActions),[13]);
+for(const row of lazyRange.scenarios){
+ const independent=calculate('fishing',{...clone(ENGINE_DEFAULTS.fishing),desiredCompletions:1,rangeMode:false,dailyActions:row.config.dailyActions}).scenarios[0];
+ assert.deepEqual(row.best,independent.best);assert.deepEqual(row.tradeoffs,independent.tradeoffs);assert.deepEqual(row.policySummary,independent.policySummary);
+}
+console.log('PASS fast fishing evaluator, timing modes, hook policies, exact shared-cache rows, and deferred multiplier comparisons.');

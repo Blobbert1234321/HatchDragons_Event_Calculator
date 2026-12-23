@@ -184,11 +184,13 @@ export function calculate(type,input,onProgress=()=>{}){
     number(base.rangeStep,'Range step',1,16,true);
     for(let n=base.rangeMin;n<=base.rangeMax;n+=base.rangeStep)activities.push(n);
   }else activities.push(base.dailyActions);
+  const fishingSearchCache={blocks:new Map(),bytes:0};
+  const selectedActivity=activities.includes(base.dailyActions)?base.dailyActions:activities[0];
   const scenarios=activities.map((n,i)=>{
     const c={...base,dailyActions:n};
     onProgress({message:`Calculating ${n} daily actionsâ€¦`,fraction:i/activities.length});
-    const r=type==='cooking'?findCooking(c):findFishing(c,p=>onProgress({...p,fraction:(i+p.fraction)/activities.length}));
-    if(c.remainingTarget){
+    const r=type==='cooking'?findCooking(c):findFishing(c,p=>onProgress({...p,fraction:(i+p.fraction)/activities.length}),fishingSearchCache);
+    if(c.remainingTarget&&(type!=='fishing'||!base.rangeMode||n===selectedActivity)){
       const summary=(plan,config)=>({available:true,a:plan.a,b:plan.b,totalGems:plan.totalGems,resourceGems:plan.resourceGems,multiplierGems:plan.multiplierGems,score:plan.score,boostDays:config.boostDays});
       const current=summary(r.best,c),key=c.usePointsMultiplier?'with':'without';
       r.multiplierComparison={[key]:current};
@@ -198,7 +200,7 @@ export function calculate(type,input,onProgress=()=>{}){
         onProgress({message:`Comparing multiplier cost for ${n} daily actions…`,fraction:i/activities.length});
         if(otherKey==='with'&&!alternative.usePointsMultiplier)r.multiplierComparison.with={available:false,reason:'The previously purchased multiplier has no active time left.'};
         else{
-          const result=type==='cooking'?findCooking(alternative):findFishing(alternative,()=>{});
+          const result=type==='cooking'?findCooking(alternative):findFishing(alternative,()=>{},fishingSearchCache);
           r.multiplierComparison[otherKey]=summary(result.best,alternative);
         }
       }catch(error){r.multiplierComparison[c.usePointsMultiplier?'without':'with']={available:false,reason:error.message};}
@@ -453,7 +455,61 @@ function betterFishing(a,b){
   for(let i=0;i<aa.length;i++)if(Math.abs(aa[i]-bb[i])>1e-8)return aa[i]<bb[i];
   return false;
 }
-function findFishing(c,onProgress){
+// Search-only evaluator. Reuse numeric buffers and compute only the fields
+// needed to rank plans. Full inventory/combo reports are built for winners.
+export function createFishingSearchEvaluator(c){
+  const groups=epsFloor(c.days*c.dailyActions),timed=c.useResourceTiming;
+  const start=timed?fishingBoostStart(c):0;
+  const saved=timed?epsFloor(start*c.dailyActions):0;
+  const boosted=c.usePointsMultiplier?(timed?epsFloor((start+c.boostDays)*c.dailyActions)-saved:epsFloor(c.boostDays*c.dailyActions)):0;
+  const pond=timed?saved*c.fishPerSpawn+(c.remainingEventMode?c.currentPondFish:0):0;
+  const phases=timed?3:2,catches=Array(15).fill(0),hooked=Array(15).fill(0),counter=Array(5).fill(0),earned=Array(3).fill(0);
+  const fish=Array(15).fill(0),traded=Array(15).fill(0),phasePoints=Array(3).fill(0);
+  const out={score:0,hooksUsed:0,hooksEarned:0};
+  return (h,initial,level)=>{
+    catches.fill(0);hooked.fill(0);earned.fill(0);phasePoints.fill(0);
+    for(let i=0;i<5;i++)counter[i]=c.currentComboProgress[i];
+    const pondHooks=timed?Math.floor(initial*pond/Math.max(1,pond+(groups-saved+h)*c.fishPerSpawn)):initial;
+    let hooks=pondHooks;
+    for(let k=0;k<phases;k++){
+      if(timed&&k===(c.usePointsMultiplier?1:2))hooks+=initial-pondHooks;
+      let pending=timed?(k===0?pond:(k===1?boosted+(c.usePointsMultiplier?h:0):groups-saved-boosted+(!c.usePointsMultiplier?h:0))*c.fishPerSpawn):
+        (k===0?boosted+(c.usePointsMultiplier?h:0):groups-boosted+(!c.usePointsMultiplier?h:0))*c.fishPerSpawn;
+      let complete=false;
+      for(let generation=0;generation<1000;generation++){
+        if(pending<1e-10){complete=true;break;}
+        let rewards=0;
+        for(let i=4;i>=0;i--){
+          const spawned=pending*c.spawnRates[i],used=i>=5-level?Math.min(spawned,Math.max(0,hooks)):0;
+          hooks-=used;
+          const caught=used+(spawned-used)*c.catchRates[i],total=counter[i]+caught,combos=Math.floor((total+1e-10)/c.comboThresholds[i]);
+          counter[i]=Math.max(0,total-combos*c.comboThresholds[i]);rewards+=combos;
+          catches[k*5+i]+=caught;hooked[k*5+i]+=used;
+        }
+        const bonus=rewards*c.meanHooks;pending=rewards*c.meanSpawn;hooks+=bonus;earned[k]+=bonus;
+      }
+      assert(complete,'Combo chain did not converge. Check the combo settings.');
+      for(let i=0;i<5;i++)fish[k*5+i]=catches[k*5+i]*c.fishPerSuccessfulCatch;
+    }
+    const inventoryPhase=timed?0:(c.usePointsMultiplier?0:1);
+    for(let i=0;i<5;i++)fish[inventoryPhase*5+i]+=c.currentFishInventory[i];
+    for(let i=0;i<5;i++){
+      let reserve=c.expectedLeftoverFish[i];
+      for(let k=phases-1;k>=0;k--){const j=k*5+i,kept=Math.min(fish[j],reserve);reserve=Math.max(0,reserve-kept);traded[j]=Math.max(0,fish[j]-kept);}
+    }
+    let hooksUsed=0;
+    // Preserve the reporting evaluator's addition order at combo boundaries.
+    for(let i=0;i<5;i++){let total=0;for(let k=0;k<phases;k++)total+=hooked[k*5+i];hooksUsed+=total;}
+    let score=0;
+    if(timed){
+      for(let k=0;k<phases;k++){let points=0;for(let i=0;i<5;i++)points+=traded[k*5+i]*c.fishPointValues[i]*(c.usePointsMultiplier&&k<2?1.5:1);phasePoints[k]=points;}
+      score=phasePoints[0]+phasePoints[1]+phasePoints[2];
+    }else for(let i=0;i<5;i++)score+=traded[i]*c.fishPointValues[i]*(c.usePointsMultiplier?1.5:1)+traded[5+i]*c.fishPointValues[i];
+    out.score=score;out.hooksUsed=hooksUsed;out.hooksEarned=earned[0]+earned[1]+(timed?earned[2]:0);
+    return out;
+  };
+}
+function findFishing(c,onProgress,sharedCache){
   if(!c.remainingTarget)return {best:{a:0,b:0,buyA:0,buyB:0,resourceGems:0,multiplierGems:0,totalGems:0,score:0,earlyPoints:0,latePoints:0,policy:POLICIES[0]},details:[],tradeoffs:[],policySummary:[]};
   let upper=0;
   while(simulateFishing(c,upper,0,0).score<c.remainingTarget){upper=Math.max(1,upper*2);assert(upper<=65536,'Target is too large. Check the settings.');}
@@ -462,6 +518,23 @@ function findFishing(c,onProgress){
   const maxH=lo;
   assert(maxH<=2500,'This search is unusually large. Reduce the target or check the fish values.');
   let best=fishingPlan(c,maxH,0,0,simulateFishing(c,maxH,0,0));
+  const evaluate=createFishingSearchEvaluator(c);
+  // Without a multiplier or pond timing, only the combined number of free
+  // groups and hurries affects catches. Reuse these exact evaluations across
+  // daily-activity rows. Cache chunks are capped at 32 MiB per calculation.
+  const cacheable=sharedCache&&!c.usePointsMultiplier&&!c.useResourceTiming;
+  const groups=epsFloor(c.days*c.dailyActions),cachedResult={score:0,hooksUsed:0,hooksEarned:0};
+  const searchScore=(h,allowance,level)=>{
+    if(!cacheable||allowance>20000)return evaluate(h,allowance,level);
+    const key=`${groups+h}:${level}:${Math.floor(allowance/64)}`;
+    let block=sharedCache.blocks.get(key);
+    const offset=allowance%64*3;
+    if(block&&!Number.isNaN(block[offset])){cachedResult.score=block[offset];cachedResult.hooksUsed=block[offset+1];cachedResult.hooksEarned=block[offset+2];return cachedResult;}
+    const r=evaluate(h,allowance,level);
+    if(!block&&sharedCache.bytes+1536<=32*1024*1024){block=new Float64Array(192).fill(NaN);sharedCache.blocks.set(key,block);sharedCache.bytes+=1536;}
+    if(block){block[offset]=r.score;block[offset+1]=r.hooksUsed;block[offset+2]=r.hooksEarned;}
+    return r;
+  };
   const ceiling=best.resourceGems,policyBest=Array(c.maxHookPriorityLevel+1).fill(null);policyBest[0]=best;
   const tradeoffs=[];
   for(let h=0;h<=maxH;h++){
@@ -475,15 +548,23 @@ function findFishing(c,onProgress){
       const useful=Math.ceil((natural+h*c.fishPerSpawn+50)/(1-c.meanSpawn/Math.min(...c.comboThresholds)));
       const end=level===0?0:Math.min(c.goldenHooksOwned+maxBuy,useful);
       assert(end<=20000,'Too many hook allowances to compare. Reduce the resource budget.');
+      // Even guaranteed catches for every allowed color cannot rescue a
+      // combination below this bound. This dominates any finite allowance.
+      if(level>0&&searchScore(h,1e12,level).score<c.remainingTarget-1e-8)continue;
       let stage=null;
-      // Fully enumerate, rather than assuming resource outcomes are monotonic.
+      // Combo floors can make outcomes irregular, so keep exact enumeration
+      // of owned hooks. Once a plan works, buying any additional hook is
+      // strictly more expensive and cannot improve this h/priority choice.
       for(let allowance=0;allowance<=end;allowance++){
-        const r=simulateFishing(c,h,allowance,level);
+        if(stage&&allowance>c.goldenHooksOwned)break;
+        const r=searchScore(h,allowance,level);
         if(r.score<c.remainingTarget-1e-8)continue;
-        const candidate=fishingPlan(c,h,allowance,level,r);
+        const candidate=fishingPlan(c,h,allowance,level,{...r});
         if(!stage||betterFishing(candidate,stage))stage=candidate;
+        if(allowance>=c.goldenHooksOwned)break;
       }
       if(!stage)continue;
+      stage=fishingPlan(c,h,stage.allowance,level,simulateFishing(c,h,stage.allowance,level));
       if(!local||betterFishing(stage,local))local=stage;
       if(betterFishing(stage,best))best=stage;
       if(!policyBest[level]||betterFishing(stage,policyBest[level]))policyBest[level]=stage;
