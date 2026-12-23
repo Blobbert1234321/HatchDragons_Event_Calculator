@@ -1,8 +1,15 @@
 // Browser ports of the separate MATLAB planners. No network calls or dependencies.
 export const COSTS = [
   [50,100,150,200,200,250,250,250,300,300,300,350,300,400,350,350],
-  [60,120,190,250,250,310,310,320,370,380,370,440,370,500,440,450],
-  [75,150,225,300,300,375,375,375,450,450,450,525,450,600,525,525]
+  [60,125,190,250,250,310,315,310,375,375,375,440,375,500,435,440],
+  [75,150,225,300,300,375,375,375,450,450,450,525,450,600,525,525],
+  [85,175,265,350,350,435,440,435,525,525,525,615,525,700,610,615],
+  [100,200,300,400,400,500,500,500,600,600,600,700,600,800,700,700],
+  [110,225,340,450,450,560,565,560,675,675,675,790,675,900,785,790],
+  [125,250,375,500,500,625,625,625,750,750,750,875,750,1000,875,875],
+  [135,275,415,550,550,685,690,685,825,825,825,965,825,1100,960,965],
+  [150,300,450,600,600,750,750,750,900,900,900,1050,900,1200,1050,1050],
+  [160,325,490,650,650,810,815,810,975,975,975,1140,975,1300,1135,1140]
 ];
 export const INGREDIENTS = ['Mushroom','Potato','Parsnip','Fish','Meat'];
 export const COLORS = ['White','Red','Blue','Yellow','Purple'];
@@ -31,6 +38,10 @@ export const DEFAULTS = {
 // Upgrade prior built-in defaults while preserving custom player settings.
 export function refreshStoredDefaults(type,settings){
   const updated={...settings};
+  const priorCosts=[[50,100,150,200,200,250,250,250,300,300,300,350,300,400,350,350],[60,120,190,250,250,310,310,320,370,380,370,440,370,500,440,450],[75,150,225,300,300,375,375,375,450,450,450,525,450,600,525,525]];
+  if(Array.isArray(updated.rewardPointCosts)&&updated.rewardPointCosts.length===3){
+    updated.rewardPointCosts=JSON.stringify(updated.rewardPointCosts)===JSON.stringify(priorCosts)?clone(COSTS):[...clone(updated.rewardPointCosts),...clone(COSTS.slice(3))];
+  }
   if(type==='cooking'){
     for(const [key,old] of [['basicBagPercentages',[38.53,25.55,18.54,11.64,5.73]],['fancyBagPercentages',[0,7.49,42.75,27.54,22.22]]]){
       if(JSON.stringify(updated[key])===JSON.stringify(old))updated[key]=[...DEFAULTS.cooking[key]];
@@ -56,7 +67,7 @@ function vector(a,label,n=5,min=0,max=100000,integer=false){
   a.forEach(v=>number(v,label,min,max,integer));
 }
 export function progressPoints(round,reward,partial,costs=COSTS){
-  number(round,'Current round',1,3,true); number(reward,'Last claimed reward',0,16,true);
+  number(round,'Current round',1,costs.length,true); number(reward,'Last claimed reward',0,16,true);
   number(partial,'Points toward next reward');
   const all=costs.flat(),claimed=(round-1)*16+reward;
   assert(claimed===all.length?partial===0:partial<all[claimed],
@@ -83,10 +94,11 @@ export function prepare(type,input,now=Date.now()){
   number(c.resourcePreference,'Resource preference',-100,100);
   assert(type!=='cooking'||!c.useEqualAmounts||c.resourceUseStrategy==='lowestGemCost','Turn off equal resource amounts to use proportional or custom preference.');
   assert(typeof c.useResourceTiming==='boolean','Choose whether to use resource timing.');
-  number(c.eventDays,'Event length',.01,30); number(c.desiredCompletions,'Completions',1,3,true);
+  number(c.eventDays,'Event length',.01,30); number(c.desiredCompletions,'Completions',1,10,true);
   number(c.cooldownHours,'Cooldown',.1,24); number(c.dailyActions,'Daily actions',0,Math.floor(24/c.cooldownHours),true);
   number(c.pointsMultiplierDays,'Multiplier duration',.01,30); number(c.pointsMultiplierCostGems,'Multiplier gem cost');
-  assert(Array.isArray(c.rewardPointCosts)&&c.rewardPointCosts.length===3,'Enter three rounds of reward costs.');
+  assert(Array.isArray(c.rewardPointCosts)&&c.rewardPointCosts.length>=3&&c.rewardPointCosts.length<=10,'Enter reward costs for up to ten rounds.');
+  c.rewardPointCosts=[...c.rewardPointCosts,...clone(COSTS.slice(c.rewardPointCosts.length))];
   c.rewardPointCosts.forEach(a=>vector(a,'Reward costs',16,.001,100000));
   c.startPoints=0; c.days=c.eventDays;
   if(c.remainingEventMode){

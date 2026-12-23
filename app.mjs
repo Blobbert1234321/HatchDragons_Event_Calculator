@@ -9,6 +9,7 @@ const cache={},signatures={};
 let eventType='cooking',worker=null,jobType=null,activeScenario=0,toastTimer;
 function mergeSettings(type,incoming){
   const clean=clone(DEFAULTS[type]);
+  if(incoming&&typeof incoming==='object')incoming=refreshStoredDefaults(type,incoming);
   if(!incoming||typeof incoming!=='object')return clean;
   const matches=(v,model)=>Array.isArray(model)?Array.isArray(v)&&v.length===model.length&&v.every((item,i)=>matches(item,model[i])):
     typeof model==='number'?typeof v==='number'&&Number.isFinite(v):typeof v===typeof model;
@@ -67,7 +68,7 @@ function renderForm(){
   document.documentElement.style.setProperty('--accent',cooking?'#f5b477':'#77d1e1');
   $('#event-kicker').textContent=cooking?'COOKING EVENT':'FISHING EVENT';
   const mode=`<div class="segmented" role="group" aria-label="Planning starting point">${[[false,'Full event'],[true,'Already started']].map(([v,label])=>`<label><input type="radio" name="planning-mode" data-path="remainingEventMode" data-boolean="${v}" ${get('remainingEventMode')===v?'checked':''}><span>${label}</span></label>`).join('')}</div>`;
-  const goal=section('Your event',mode+`<div class="field-row">${select('desiredCompletions','Completions',[[1,'1 completion'],[2,'2 completions'],[3,'3 completions']])}${input('dailyActions',cooking?'Collections & cooks / day':'Free spawn groups / day',{max:16,hint:cooking?'One basic bag + one free batch.':'Five fish per free group.'})}</div>`+
+  const goal=section('Your event',mode+`<div class="field-row">${select('desiredCompletions','Completions',Array.from({length:10},(_,i)=>[i+1,`${i+1} completion${i?'s':''}`]))}${input('dailyActions',cooking?'Collections & cooks / day':'Free spawn groups / day',{max:16,hint:cooking?'One basic bag + one free batch.':'Five fish per free group.'})}</div>`+
     input('pointCushion','Extra point cushion (optional)',{max:100000,hint:'Extra expected points above your completion goal. Leave at 0 for no cushion. This does not guarantee completion.'})+
     (cooking?conditional('remainingEventMode','<h3>Ingredients already in your inventory</h3><p class="helper">Enter your current ingredient counts. These are added to the bags you collect during the time left.</p>'+vectorInputs('currentIngredientInventory',INGREDIENTS,{label:'Owned'})):'')+
     conditional('remainingEventMode',
@@ -76,7 +77,7 @@ function renderForm(){
       `<label class="check-field"><input type="checkbox" data-path="useGameTime" data-invert="true" ${get('useGameTime')?'':'checked'}><span>Enter time remaining manually</span></label>`+
       conditional('!useGameTime','<p class="helper">Use manual entry if the automatic time looks wrong. Decimals work: 2 days + 18 hours = 2.75.</p>'+
       input('remainingDays','Days remaining (manual)',{min:.001,max:30,step:'any'}))+
-      `<div class="field-row">${input('currentRound','Current round',{min:1,max:3})}${input('currentReward','Last claimed reward',{max:16})}</div>`+
+      `<div class="field-row">${input('currentRound','Current round',{min:1,max:10})}${input('currentReward','Last claimed reward',{max:16})}</div>`+
       input('pointsTowardsNextReward','Points toward next reward',{step:'any',hint:'Reward 0 means no rewards claimed in this round. Completions includes rounds already finished.'})));
   const owned=section('Resources you already have',`<div class="field-row">${input(cooking?'fancyBagsOwned':'fishHurriesOwned',cooking?'Fancy bags':'Fish hurries',{max:10000})}${input(cooking?'instantCooksOwned':'goldenHooksOwned',cooking?'Instant cooks':'Golden hooks',{max:10000})}</div>`, '◇');
   const timing=cooking?'':check('useResourceTiming','Plan fishing multiplier timing',
@@ -129,7 +130,7 @@ function renderForm(){
     `<div class="field-row">${input(cooking?'gemsPerFancyBag':'gemsPerFishHurry',cooking?'Gems / fancy bag':'Gems / fish hurry',{min:.01,step:'any'})}${input(cooking?'gemsPerInstantCook':'gemsPerGoldenHook',cooking?'Gems / instant cook':'Gems / golden hook',{min:.01,step:'any'})}</div>`+
     `<div class="field-row">${input('pointsMultiplierCostGems','Multiplier gems',{step:'any'})}${input('pointsMultiplierDays','Multiplier days',{min:.01,max:30,step:'any'})}</div>`+
     '<p class="helper">Exact reward costs are shown below. Changes apply only to this event tab.</p>'+
-    [0,1,2].map(r=>`<h3>Round ${r+1} reward costs</h3><div class="reward-inputs">${get('rewardPointCosts')[r].map((v,i)=>`<input type="number" aria-label="Round ${r+1} reward ${i+1} points" data-path="rewardPointCosts.${r}.${i}" min="0.001" max="100000" step="any" value="${esc(v)}" required>`).join('')}</div>`).join(''));
+    get('rewardPointCosts').map((_,r)=>`<h3>Round ${r+1} reward costs</h3><div class="reward-inputs">${get('rewardPointCosts')[r].map((v,i)=>`<input type="number" aria-label="Round ${r+1} reward ${i+1} points" data-path="rewardPointCosts.${r}.${i}" min="0.001" max="100000" step="any" value="${esc(v)}" required>`).join('')}</div>`).join(''));
   const strategy=advanced('Resource use strategy',select('resourceUseStrategy','Strategy',[
     ['lowestGemCost','Lowest gem cost'],['proportional','Proportional use'],['custom','Custom preference']])+
     '<p class="helper">By default, the calculator finds the lowest extra gem cost, then applies your resource preference among plans with that cost. Proportional use aims to preserve similar percentages of both starting supplies.</p>'+
@@ -241,7 +242,7 @@ function progressPlot(s){
   for(let i=0;i<=4;i++){const v=max*i/4;grid+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="#303b4b"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" fill="#a7b4c6" font-size="12">${num(v,0)}</text>`;}
   for(let i=0;i<=Math.min(7,Math.ceil(c.days));i++){const d=c.days*i/Math.min(7,Math.ceil(c.days));grid+=`<text x="${x(d)}" y="${H-B+22}" text-anchor="middle" fill="#a7b4c6" font-size="11">${num(d,1)}d / ${num(d*24,1)}h</text>`;}
   const thresholds=[];let total=0;
-  c.rewardPointCosts.slice(0,c.desiredCompletions).flat().forEach((cost,i)=>{total+=cost;thresholds.push(total);if((i+1)%4===0)grid+=`<line x1="${W-R-8}" x2="${W-R+5}" y1="${y(total)}" y2="${y(total)}" stroke="${(i+1)%16===0?'#9bddb4':'#526079'}"/><text x="${W-R+10}" y="${y(total)+4}" fill="${(i+1)%16===0?'#9bddb4':'#a7b4c6'}" font-size="11">${(i+1)%16===0?`Completion ${(i+1)/16}`:`R${Math.floor(i/16)+1} · Reward ${(i%16)+1}`}</text>`;});
+  c.rewardPointCosts.slice(0,c.desiredCompletions).flat().forEach((cost,i)=>{total+=cost;thresholds.push(total);if((i+1)%16===0||(c.desiredCompletions<=3&&(i+1)%4===0))grid+=`<line x1="${W-R-8}" x2="${W-R+5}" y1="${y(total)}" y2="${y(total)}" stroke="${(i+1)%16===0?'#9bddb4':'#526079'}"/><text x="${W-R+10}" y="${y(total)+4}" fill="${(i+1)%16===0?'#9bddb4':'#a7b4c6'}" font-size="11">${(i+1)%16===0?`Completion ${(i+1)/16}`:`R${Math.floor(i/16)+1} · Reward ${(i%16)+1}`}</text>`;});
   if(c.appliedPointCushion>0)grid+=`<line x1="${L}" x2="${W-R}" y1="${y(c.planningTarget)}" y2="${y(c.planningTarget)}" stroke="#f5b477" stroke-dasharray="5 4"/>`;
   const line=rows.map((d,i)=>`${i?'L':'M'}${x(d.day)},${y(d.points)}`).join(' ');
   return `<div class="chart-area"><p class="plot-start"><strong>Start: ${num(c.startPoints)} points</strong> · Round ${c.remainingEventMode?c.currentRound:1}, reward ${c.remainingEventMode?c.currentReward:0} claimed</p><div class="chart-wrap"><p class="chart-title">Cumulative event points · reward and completion milestones</p><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative points over elapsed days and hours, with reward and completion milestones. The daily schedule lists checkpoints.">${grid}<path d="${line}" fill="none" stroke="#bea6ff" stroke-width="3"/><circle cx="${x(0)}" cy="${y(c.startPoints)}" r="6" fill="#f5b477" stroke="#171f2b" stroke-width="2"><title>Start: ${num(c.startPoints)} points</title></circle>${rows.map(d=>{const claimed=thresholds.filter(t=>t<=d.points+1e-8).length;const tip=`${num(d.day,2)} days (${num(d.day*24,2)} hours): ${num(d.points)} points; ${Math.floor(claimed/16)} completions, ${claimed%16} rewards into the next round`;return `<circle class="chart-point" cx="${x(d.day)}" cy="${y(d.points)}" r="4" fill="#bea6ff" tabindex="0" data-tip="${esc(tip)}"><title>${esc(tip)}</title></circle>`;}).join('')}<text x="${(L+W-R)/2}" y="${H-12}" text-anchor="middle" fill="#a7b4c6" font-size="12">Elapsed time${c.remainingEventMode?' since this plan starts':''}</text></svg><div class="chart-tooltip" hidden></div></div></div>`;

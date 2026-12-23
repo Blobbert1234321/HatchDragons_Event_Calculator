@@ -6,6 +6,9 @@ import {createSpreadsheet,workbookSheets} from './spreadsheet.mjs';
 const DEFAULTS=clone(ENGINE_DEFAULTS);DEFAULTS.cooking.bonusPeriodUsePercentage=-1;
 DEFAULTS.cooking.basicBagPercentages=[38.53,25.55,18.54,11.64,5.73];
 DEFAULTS.cooking.fancyBagPercentages=[0,7.49,42.75,27.54,22.22];
+const legacyCosts=[[50,100,150,200,200,250,250,250,300,300,300,350,300,400,350,350],[60,120,190,250,250,310,310,320,370,380,370,440,370,500,440,450],[75,150,225,300,300,375,375,375,450,450,450,525,450,600,525,525]];
+for(const type of ['cooking','fishing'])DEFAULTS[type].rewardPointCosts=[...clone(legacyCosts),...clone(COSTS.slice(3))];
+
 const near=(a,b,label)=>assert.ok(Math.abs(a-b)<1e-7,`${label}: browser ${a}, MATLAB ${b}`);
 const array=v=>Array.isArray(v)?v:[v];
 const cases=JSON.parse(fs.readFileSync(new URL('./test-data/cases.json',import.meta.url),'utf8'));
@@ -35,9 +38,9 @@ for(const item of cases){
   });
   console.log(`PASS MATLAB parity: ${item.name}`);
 }
-assert.deepEqual(COSTS.map(r=>r.reduce((a,b)=>a+b,0)),[4100,5130,6150]);
-near(progressPoints(2,6,100),5380,'round 2 exact progress');
-assert.throws(()=>progressPoints(2,6,310),/next reward/);
+assert.deepEqual(COSTS.map(r=>r.reduce((a,b)=>a+b,0)),[4100,5125,6150,7175,8200,9225,10250,11275,12300,13325]);
+near(progressPoints(2,6,100,legacyCosts),5380,'round 2 exact progress');
+assert.throws(()=>progressPoints(2,6,310,legacyCosts),/next reward/);
 for(const type of ['cooking','fishing']){
   const settings={...clone(DEFAULTS[type]),remainingEventMode:true,useGameTime:false,currentRound:3,currentReward:16,pointsTowardsNextReward:0};
   const done=calculate(type,settings).scenarios[0];assert.equal(done.best.totalGems,0);assert.equal(done.schedule.length,0);
@@ -345,3 +348,20 @@ for(const type of ['cooking','fishing']){
  if(type==='cooking'){assert.deepEqual(migrated.basicBagPercentages,[38,27,18,11,6]);assert.deepEqual(migrated.fancyBagPercentages,[0,10,40,30,20]);}
 }
 console.log('PASS updated bag rates, expected points, saved-default migration, custom settings, and complete 0-16 ranges for both events.');
+
+for(const type of ['cooking','fishing']){
+ const d=clone(ENGINE_DEFAULTS[type]);
+ assert.equal(d.desiredCompletions,2);assert.equal(prepare(type,d).totalTarget,9225);
+ const migrated=refreshStoredDefaults(type,{rewardPointCosts:legacyCosts});assert.deepEqual(migrated.rewardPointCosts,COSTS);
+ const customCosts=clone(legacyCosts);customCosts[0][0]=55;
+ const custom=refreshStoredDefaults(type,{rewardPointCosts:customCosts});assert.equal(custom.rewardPointCosts.length,10);assert.equal(custom.rewardPointCosts[0][0],55);
+ for(let rounds=1;rounds<=10;rounds++)assert.equal(prepare(type,{...d,desiredCompletions:rounds}).totalTarget,COSTS.slice(0,rounds).flat().reduce((a,b)=>a+b,0));
+ const s=calculate(type,{...d,desiredCompletions:10,rangeMode:false,remainingEventMode:true,useGameTime:false,remainingDays:1,currentRound:10,currentReward:15,pointsTowardsNextReward:100}).scenarios[0];
+ assert.equal(s.config.totalTarget,87125);assert.equal(s.config.remainingTarget,1040);assert.ok(s.best.score>=1040);
+ assert.equal(s.schedule.at(-1).round,10);assert.equal(s.schedule.at(-1).reward,16);assert.deepEqual(s.schedule.at(-1).completions,[10]);
+ assert.doesNotThrow(()=>createSpreadsheet({type,scenarios:[s]}));
+ assert.equal(prepare(type,{...d,desiredCompletions:10,remainingEventMode:true,useGameTime:false,remainingDays:1,currentRound:10,currentReward:16,pointsTowardsNextReward:0}).remainingTarget,0);
+ assert.throws(()=>prepare(type,{...d,desiredCompletions:11}));
+}
+assert.equal(progressPoints(10,16,0),87125);
+console.log('PASS exact ten-round costs, default migration, custom costs, all completion targets, round-10 progress, schedules, and exports.');
