@@ -11,11 +11,11 @@ const common = {pointCushion:0,useResourceTiming:false,resourceUseStrategy:"lowe
   remainingDays:2.8,useGameTime:true,gameDaysRemaining:-1,gameDeadline:0,currentRound:1,currentReward:12,pointsTowardsNextReward:100,
   usePointsMultiplier:false,pointsMultiplierCostGems:1085,pointsMultiplierDays:5,
   multiplierAlreadyPurchased:false,multiplierDaysRemaining:0,
-  rangeMode:true,rangeMin:6,rangeMax:14,rangeStep:1,cooldownHours:1.5,rewardPointCosts:COSTS};
+  rangeMode:true,rangeMin:0,rangeMax:16,rangeStep:1,cooldownHours:1.5,rewardPointCosts:COSTS};
 export const DEFAULTS = {
   cooking:{...common,ingredientsPerBag:6,ingredientsPerCook:5,ingredientsPerInstantCook:5,
     baseIngredientPoints:[10,12,16,22,28],bonusPoints:[2,2,3,4,5],
-    basicBagPercentages:[38.53,25.55,18.54,11.64,5.73],fancyBagPercentages:[0,7.49,42.75,27.54,22.22],
+    basicBagPercentages:[38,27,18,11,6],fancyBagPercentages:[0,10,40,30,20],
     fancyBagsOwned:0,instantCooksOwned:0,useEqualAmounts:false,gemsPerFancyBag:20,gemsPerInstantCook:25,
     bonusPeriodUsePercentage:100,freeBonusRoundsPerIngredient:4,remainingFreeBonusRoundsPerIngredient:3,
     regularBonusIngredientCounts:[-1,-1,-1,-1,-1],remainingRegularBonusIngredientCounts:[-1,-1,-1,-1,-1],
@@ -28,6 +28,17 @@ export const DEFAULTS = {
     currentFishInventory:[0,0,0,0,0],currentComboProgress:[0,0,0,0,0],
     allowGoldenHookPurchases:true,maxHookPriorityLevel:5}
 };
+// Upgrade prior built-in defaults while preserving custom player settings.
+export function refreshStoredDefaults(type,settings){
+  const updated={...settings};
+  if(type==='cooking'){
+    for(const [key,old] of [['basicBagPercentages',[38.53,25.55,18.54,11.64,5.73]],['fancyBagPercentages',[0,7.49,42.75,27.54,22.22]]]){
+      if(JSON.stringify(updated[key])===JSON.stringify(old))updated[key]=[...DEFAULTS.cooking[key]];
+    }
+  }
+  if(updated.rangeMin===6&&updated.rangeMax===14&&updated.rangeStep===1){updated.rangeMin=0;updated.rangeMax=16;}
+  return updated;
+}
 export const clone = v => JSON.parse(JSON.stringify(v));
 const sum = a => a.reduce((s,v)=>s+v,0);
 const zeros = () => [0,0,0,0,0];

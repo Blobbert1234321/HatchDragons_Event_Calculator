@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {calculate,DEFAULTS as ENGINE_DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
+import {calculate,refreshStoredDefaults,DEFAULTS as ENGINE_DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
 import {createSpreadsheet,workbookSheets} from './spreadsheet.mjs';
 // Existing MATLAB fixtures exercise the legacy fixed-batch assumptions.
 const DEFAULTS=clone(ENGINE_DEFAULTS);DEFAULTS.cooking.bonusPeriodUsePercentage=-1;
+DEFAULTS.cooking.basicBagPercentages=[38.53,25.55,18.54,11.64,5.73];
+DEFAULTS.cooking.fancyBagPercentages=[0,7.49,42.75,27.54,22.22];
 const near=(a,b,label)=>assert.ok(Math.abs(a-b)<1e-7,`${label}: browser ${a}, MATLAB ${b}`);
 const array=v=>Array.isArray(v)?v:[v];
 const cases=JSON.parse(fs.readFileSync(new URL('./test-data/cases.json',import.meta.url),'utf8'));
@@ -70,14 +72,14 @@ assert.throws(()=>prepare('cooking',{...clone(DEFAULTS.cooking),fancyBagPercenta
 assert.throws(()=>prepare('cooking',{...clone(DEFAULTS.cooking),bonusPoints:[-1,2,3,4,5]}),/bonus points/);
 const custom=calculate('cooking',doubled).scenarios[0];
 near(custom.bagAverages[0].one,2*calculate('cooking',DEFAULTS.cooking).scenarios[0].bagAverages[0].one,'custom bag averages');
-assert.ok(custom.best.a<29,'Custom point values should change the resource recommendation.');
+assert.ok(custom.best.a<calculate('cooking',DEFAULTS.cooking).scenarios[0].best.a,'Custom point values should reduce fancy bags at the same activity level.');
 console.log('PASS editable ingredient points, bonus values, bag probabilities, priorities, resource recommendations, and validation.');
 for(const type of ['cooking','fishing']){
   const d=DEFAULTS[type];
   assert.equal(d.desiredCompletions,2); assert.equal(d.dailyActions,10);
   assert.equal(d.usePointsMultiplier,false); assert.equal(d.rangeMode,true);
   const fresh=calculate(type,d);
-  assert.deepEqual(fresh.scenarios.map(s=>s.config.dailyActions),[6,7,8,9,10,11,12,13,14]);
+  assert.deepEqual(fresh.scenarios.map(s=>s.config.dailyActions),Array.from({length:17},(_,i)=>i));
   assert.ok(fresh.scenarios.every(s=>s.best.score>=9230-1e-8 && s.best.multiplierGems===0));
 }
 assert.equal(DEFAULTS.cooking.freeBonusRoundsPerIngredient,4);
@@ -326,3 +328,20 @@ const partialBonus=prepare('cooking',{...clone(ENGINE_DEFAULTS.cooking),remainin
 assert.deepEqual(partialBonus.regularBonusQuota,[3.5,16.8,16.8,16.8,16.8]);
 assert.throws(()=>prepare('cooking',{bonusPeriodUsePercentage:201}));
 console.log('PASS bonus-period percentage, fractional days, individual overrides, free capacity, and separate instant bonuses.');
+
+assert.deepEqual(ENGINE_DEFAULTS.cooking.basicBagPercentages,[38,27,18,11,6]);
+assert.deepEqual(ENGINE_DEFAULTS.cooking.fancyBagPercentages,[0,10,40,30,20]);
+const updatedRates=calculate('cooking',{...clone(ENGINE_DEFAULTS.cooking),rangeMode:false}).scenarios[0];
+near(updatedRates.bagAverages[0].six,84.12,'new basic bag expected base points');
+near(updatedRates.bagAverages[1].six,118.8,'new fancy bag expected base points');
+for(const type of ['cooking','fishing']){
+ const migrated=refreshStoredDefaults(type,{...clone(DEFAULTS[type]),rangeMin:6,rangeMax:14,rangeStep:1});
+ assert.equal(migrated.rangeMin,0);assert.equal(migrated.rangeMax,16);
+ const custom=refreshStoredDefaults(type,{rangeMin:2,rangeMax:12,rangeStep:2,basicBagPercentages:[100,0,0,0,0]});
+ assert.equal(custom.rangeMin,2);assert.equal(custom.rangeMax,12);assert.deepEqual(custom.basicBagPercentages,[100,0,0,0,0]);
+ const full=calculate(type,clone(ENGINE_DEFAULTS[type]));
+ assert.deepEqual(full.scenarios.map(s=>s.config.dailyActions),Array.from({length:17},(_,i)=>i));
+ assert.ok(full.scenarios.every(s=>s.best.score>=s.config.remainingTarget-1e-8));
+ if(type==='cooking'){assert.deepEqual(migrated.basicBagPercentages,[38,27,18,11,6]);assert.deepEqual(migrated.fancyBagPercentages,[0,10,40,30,20]);}
+}
+console.log('PASS updated bag rates, expected points, saved-default migration, custom settings, and complete 0-16 ranges for both events.');

@@ -1,4 +1,4 @@
-import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,cookingBonusEstimate,inferEventDeadline,fishingBoostStart} from './engines.mjs';
+import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,refreshStoredDefaults,cookingBonusEstimate,inferEventDeadline,fishingBoostStart} from './engines.mjs';
 const $=s=>document.querySelector(s);
 const form=$('#settings-form');
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -14,7 +14,7 @@ function mergeSettings(type,incoming){
     typeof model==='number'?typeof v==='number'&&Number.isFinite(v):typeof v===typeof model;
   for(const key of Object.keys(clean))if(matches(incoming[key],clean[key]))clean[key]=incoming[key];
   if(type==='cooking')clean.useResourceTiming=false;
-  return clean;
+  return refreshStoredDefaults(type,clean);
 }
 try{
   const saved=JSON.parse(localStorage.getItem('hatchdragons-planner-v1'));
