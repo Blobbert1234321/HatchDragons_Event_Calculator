@@ -36,6 +36,7 @@ export function workbookSheets(all,selected=0){
     [`${b} left over`,Math.max(0,(cooking?c.instantCooksOwned:c.goldenHooksOwned)+p.buyB+(cooking?0:p.result?.hooksEarned??0)-p.b)],
     ['Extra point cushion',c.appliedPointCushion],['Target including cushion',c.planningTarget],['Expected point surplus',Math.max(0,c.startPoints+p.score-c.totalTarget)],
     ['Progress plan',c.useResourceTiming?'Advanced resource timing':'Steady linear pace'],
+    ...(cooking?[['Regular cooking bonus allowance (%)',c.bonusPeriodUsePercentage]]:[]),
     ...(p.policy?[['Golden hook policy',p.policy]]:[]),
     ...(!cooking?[
       ['Expected golden hooks from combos',p.result?.hooksEarned??0],

@@ -17,7 +17,7 @@ export const DEFAULTS = {
     baseIngredientPoints:[10,12,16,22,28],bonusPoints:[2,2,3,4,5],
     basicBagPercentages:[38.53,25.55,18.54,11.64,5.73],fancyBagPercentages:[0,7.49,42.75,27.54,22.22],
     fancyBagsOwned:0,instantCooksOwned:0,useEqualAmounts:false,gemsPerFancyBag:20,gemsPerInstantCook:25,
-    freeBonusRoundsPerIngredient:4,remainingFreeBonusRoundsPerIngredient:3,
+    bonusPeriodUsePercentage:100,freeBonusRoundsPerIngredient:4,remainingFreeBonusRoundsPerIngredient:3,
     regularBonusIngredientCounts:[-1,-1,-1,-1,-1],remainingRegularBonusIngredientCounts:[-1,-1,-1,-1,-1],
     currentIngredientInventory:[0,0,0,0,0],bonusEnabled:[true,true,true,true,true]},
   fishing:{...common,currentPondFish:0,fishPerSpawn:5,fishPerSuccessfulCatch:2,fishHurriesOwned:0,goldenHooksOwned:0,
@@ -60,6 +60,9 @@ export function inferEventDeadline(displayedDays,now=Date.now()){
   let next=Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate(),22);
   if(next<=now)next+=86400000;
   return next+displayedDays*86400000;
+}
+export function cookingBonusEstimate(settings,days){
+  return Math.round(days*24/20*settings.ingredientsPerCook*settings.bonusPeriodUsePercentage/100*10)/10;
 }
 export function prepare(type,input,now=Date.now()){
   const c={...clone(DEFAULTS[type]),...clone(input)};
@@ -121,9 +124,10 @@ export function prepare(type,input,now=Date.now()){
     assert(Array.isArray(c.bonusEnabled)&&c.bonusEnabled.length===5&&c.bonusEnabled.every(v=>typeof v==='boolean'),'Select ingredient bonuses.');
     c.startInventory=c.remainingEventMode?c.currentIngredientInventory:zeros();
     c.freeRounds=c.remainingEventMode?c.remainingFreeBonusRoundsPerIngredient:c.freeBonusRoundsPerIngredient;
-    for(const key of ['regularBonusIngredientCounts','remainingRegularBonusIngredientCounts'])vector(c[key],'Regular-cook bonus ingredients',5,-1,100000,true);
+    number(c.bonusPeriodUsePercentage,'Regular cooking bonus percentage',-1,200);
+    for(const key of ['regularBonusIngredientCounts','remainingRegularBonusIngredientCounts'])vector(c[key],'Regular-cook bonus ingredients',5,-1,100000);
     const selectedCounts=c.remainingEventMode?c.remainingRegularBonusIngredientCounts:c.regularBonusIngredientCounts;
-    c.regularBonusQuota=selectedCounts.map(v=>v<0?c.freeRounds*c.ingredientsPerCook:v);
+    c.regularBonusQuota=selectedCounts.map(v=>v<0?(c.bonusPeriodUsePercentage<0?c.freeRounds*c.ingredientsPerCook:cookingBonusEstimate(c,c.days)):v);
   }else{
     number(c.currentPondFish,'Uncaught fish in pond',0,10000,true);
     for(const key of ['fishPerSpawn','fishPerSuccessfulCatch'])number(c[key],key,1,100,true);

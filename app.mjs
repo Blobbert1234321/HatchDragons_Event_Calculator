@@ -1,8 +1,8 @@
-import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,inferEventDeadline,fishingBoostStart} from './engines.mjs';
+import {DEFAULTS,clone,INGREDIENTS,COLORS,POLICIES,ordinal,cookingBonusEstimate,inferEventDeadline,fishingBoostStart} from './engines.mjs';
 const $=s=>document.querySelector(s);
 const form=$('#settings-form');
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-const num=(n,d=2)=>Number.isFinite(n)?new Intl.NumberFormat('en-US',{maximumFractionDigits:d}).format(Math.abs(n)<1e-8?0:n):'—';
+const num=(n,d=2)=>Number.isFinite(n)?new Intl.NumberFormat('en-US',{maximumFractionDigits:d}).format(Math.abs(n)<1e-8?0:n):'N/A';
 const integer=n=>num(n,0);
 const states={cooking:clone(DEFAULTS.cooking),fishing:clone(DEFAULTS.fishing)};
 const cache={},signatures={};
@@ -46,11 +46,21 @@ const advanced=(title,content,open=false)=>`<details class="advanced" ${open?'op
 function vectorInputs(path,names,{label='Inventory',secondPath=null,secondLabel='',secondCheck=false,min=0,secondMin=0,max=10000,secondMax=10000,scale=1,secondScale=1,step=1}={}){
   const colors=eventType==='fishing'?['#eef1f6','#ef8d8d','#79aaf8','#e9cf75','#c5a2f3']:['#bba896','#d4bd8d','#d59b7b','#79b7c1','#c0869b'];
   return `<div class="compact-grid"><span class="column-title">${eventType==='fishing'?'Fish':'Ingredient'}</span><span class="column-title">${label}</span><span class="column-title">${secondLabel}</span></div>`+names.map((name,i)=>{
-    const first=`<input type="number" aria-label="${esc(name+' '+label)}" data-path="${path}.${i}" data-scale="${scale}" min="${min}" max="${max}" step="${step}" value="${get(path)?.[i]==null?'':esc((['regularBonusIngredientCounts','remainingRegularBonusIngredientCounts'].includes(path)&&get(path)[i]<0?get(path==='regularBonusIngredientCounts'?'freeBonusRoundsPerIngredient':'remainingFreeBonusRoundsPerIngredient')*get('ingredientsPerCook'):get(path)[i])*scale)}" required>`;
+    const first=`<input type="number" aria-label="${esc(name+' '+label)}" data-path="${path}.${i}" data-scale="${scale}" min="${min}" max="${max}" step="${step}" value="${get(path)?.[i]==null?'':esc((['regularBonusIngredientCounts','remainingRegularBonusIngredientCounts'].includes(path)&&get(path)[i]<0?automaticBonusCount():get(path)[i])*scale)}" required>`;
     let second='';
     if(secondPath)second=secondCheck?`<span class="check-cell"><input type="checkbox" aria-label="${esc(name+' '+secondLabel)}" data-path="${secondPath}.${i}" ${get(secondPath)?.[i]?'checked':''}></span>`:`<input type="number" aria-label="${esc(name+' '+secondLabel)}" data-path="${secondPath}.${i}" data-scale="${secondScale}" min="${secondMin}" max="${secondMax}" step="${step}" value="${get(secondPath)?.[i]==null?'':esc(get(secondPath)[i]*secondScale)}" required>`;
     return `<div class="compact-grid"><span class="color-label"><span class="swatch" style="background:${colors[i]}" aria-hidden="true"></span>${name}</span>${first}${second||'<span></span>'}</div>`;
   }).join('');
+}
+function automaticBonusCount(){
+  const c=states.cooking;
+  const days=c.remainingEventMode?(c.useGameTime&&c.gameDeadline>0?Math.max(0,(c.gameDeadline-Date.now())/86400000):c.remainingDays):c.eventDays;
+  return cookingBonusEstimate(c,days);
+}
+function refreshBonusInputs(){
+  if(eventType!=='cooking')return;
+  const output=$('#bonus-percentage-value');if(output)output.textContent=`${get('bonusPeriodUsePercentage')}%`;
+  for(const path of ['regularBonusIngredientCounts','remainingRegularBonusIngredientCounts'])form.querySelectorAll(`[data-path^="${path}."]`).forEach(el=>{if(get(el.dataset.path)<0)el.value=automaticBonusCount();});
 }
 function renderForm(){
   const cooking=eventType==='cooking';
@@ -60,9 +70,10 @@ function renderForm(){
   const goal=section('Your event',mode+`<div class="field-row">${select('desiredCompletions','Completions',[[1,'1 completion'],[2,'2 completions'],[3,'3 completions']])}${input('dailyActions',cooking?'Collections & cooks / day':'Free spawn groups / day',{max:16,hint:cooking?'One basic bag + one free batch.':'Five fish per free group.'})}</div>`+
     input('pointCushion','Extra point cushion (optional)',{max:100000,hint:'Extra expected points above your completion goal. Leave at 0 for no cushion. This does not guarantee completion.'})+
     (cooking?conditional('remainingEventMode','<h3>Ingredients already in your inventory</h3><p class="helper">Enter your current ingredient counts. These are added to the bags you collect during the time left.</p>'+vectorInputs('currentIngredientInventory',INGREDIENTS,{label:'Owned'})):'')+
-    conditional('remainingEventMode',`<label class="check-field"><input type="checkbox" data-path="useGameTime" data-invert="true" ${get('useGameTime')?'':'checked'}><span>Enter time remaining manually</span></label>`+
+    conditional('remainingEventMode',
       conditional('useGameTime',select('gameDaysRemaining','Days left in event',[[-1,'Select days left…'],[6,'6 Days'],[5,'5 Days'],[4,'4 Days'],[3,'3 Days'],[2,'2 Days'],[1,'1 Day'],[0,'<1 day (game shows hours)']])+
         '<p class="helper">Enter the number of days left in the event as displayed in-game.</p><p class="helper">Select &lt;1 day when the game shows “x Hours.”</p><p class="helper" id="game-time-preview" role="status"></p>')+
+      `<label class="check-field"><input type="checkbox" data-path="useGameTime" data-invert="true" ${get('useGameTime')?'':'checked'}><span>Enter time remaining manually</span></label>`+
       conditional('!useGameTime','<p class="helper">Use manual entry if the automatic time looks wrong. Decimals work: 2 days + 18 hours = 2.75.</p>'+
       input('remainingDays','Days remaining (manual)',{min:.001,max:30,step:'any'}))+
       `<div class="field-row">${input('currentRound','Current round',{min:1,max:3})}${input('currentReward','Last claimed reward',{max:16})}</div>`+
@@ -78,10 +89,13 @@ function renderForm(){
       conditional('multiplierAlreadyPurchased',input('multiplierDaysRemaining','Multiplier days remaining',{max:30,step:'any',hint:'0 means it has expired.'})))+timing, '✦');
   let specific;
   if(cooking){
-    specific=advanced('Ingredients & bonuses',
-      '<p class="helper">Expected ingredients cooked during bonuses using regular cooks only. These are individual ingredient counts, not batches: 20 means 20 ingredients, or four full batches. Edit each estimate to match how you expect to play.</p>'+
-      conditional('!remainingEventMode',vectorInputs('regularBonusIngredientCounts',INGREDIENTS,{label:'Regular bonus',max:100000,secondPath:'bonusEnabled',secondLabel:'Bonus on',secondCheck:true}))+
-      conditional('remainingEventMode','<p class="helper">Count only future regular cooking during the time left.</p>'+vectorInputs('remainingRegularBonusIngredientCounts',INGREDIENTS,{label:'Regular bonus',max:100000,secondPath:'bonusEnabled',secondLabel:'Bonus on',secondCheck:true}))+
+    specific=advanced('Cooking bonuses',
+      '<h3>Regular cooking bonus allowance</h3><p class="helper">A batch means cooking 5 ingredients at once. 100% allows one full batch per ingredient bonus period. Lower the percentage if you expect to miss bonus periods. Raise it above 100% if you sometimes start a second batch during the same bonus period.</p>'+
+      `<label class="field"><span class="field-label">Regular cooking bonus allowance: <output id="bonus-percentage-value">${get('bonusPeriodUsePercentage')}%</output></span><input type="range" data-path="bonusPeriodUsePercentage" min="0" max="200" step="1" value="${get('bonusPeriodUsePercentage')}"></label>`+
+      '<p class="helper">The calculator fills in an allowance for each ingredient using one bonus period every 20 hours and the time remaining. These are maximum bonus allowances, limited by ingredient supply and shared regular cooking capacity. They are not guaranteed results. You can edit individual counts. Edited counts stay fixed when the slider or time changes.</p>'+
+      conditional('!remainingEventMode',vectorInputs('regularBonusIngredientCounts',INGREDIENTS,{label:'Bonus ingredients',max:100000,step:'any',secondPath:'bonusEnabled',secondLabel:'Bonus on',secondCheck:true}))+
+      conditional('remainingEventMode','<p class="helper">Count only future regular cooking during the time left.</p>'+vectorInputs('remainingRegularBonusIngredientCounts',INGREDIENTS,{label:'Bonus ingredients',max:100000,step:'any',secondPath:'bonusEnabled',secondLabel:'Bonus on',secondCheck:true}))+
+      '<button type="button" id="reset-bonus-estimates">Reset to estimates</button><p class="helper">Cooking ingredients outside their bonus periods may leave too few for a full bonus batch. The calculator does not track this timing, so frequent partial bonus batches can make its resource estimate too low. Try to keep at least 10 of each ingredient in reserve, and avoid cooking parsnip, fish, or meat outside their bonus periods unless you have plenty to spare.</p>'+
       '<p class="helper">All instant cooks are assumed to be used during enabled ingredient bonus periods when matching ingredients are available. They add bonus cooking separately and are not included in these counts. With the multiplier enabled, all instant cooks are used before it expires.</p><p class="helper">Regular bonus cooking shares your existing free cooking capacity; these counts do not add extra cooks. Actual use is limited by the ingredients and cooking capacity available. All parsnip, fish, and meat are cooked.</p>')+
       advanced('Ingredient points & bag chances',
       '<h3>Points per ingredient</h3>'+vectorInputs('baseIngredientPoints',INGREDIENTS,{label:'Base',min:.001,max:100000,secondPath:'bonusPoints',secondLabel:'Bonus',secondMax:100000,step:'any'})+
@@ -124,6 +138,8 @@ function renderForm(){
 
   form.innerHTML=goal+owned+boost+strategy+specific+comparison+rules;
   updateConditional();
+  refreshBonusInputs();
+  $('#reset-bonus-estimates')?.addEventListener('click',()=>{set(get('remainingEventMode')?'remainingRegularBonusIngredientCounts':'regularBonusIngredientCounts',[-1,-1,-1,-1,-1]);save();refreshBonusInputs();markStale();});
 }
 function updateConditional(){form.querySelectorAll('[data-when]').forEach(el=>{
   el.hidden=!el.dataset.when.split('&').every(term=>term.startsWith('!')?!get(term.slice(1)):!!get(term));
@@ -154,10 +170,10 @@ form.addEventListener('input',e=>{
   if((el.dataset.path==='useGameTime'&&value)||el.dataset.path==='gameDaysRemaining'){
     set('gameDeadline',get('gameDaysRemaining')===-1?0:inferEventDeadline(get('gameDaysRemaining')));
   }
-  if(el.dataset.path==='resourceUseStrategy'&&value!=='lowestGemCost'&&eventType==='cooking'){set('useEqualAmounts',false);const equal=form.querySelector('[data-path="useEqualAmounts"]');if(equal)equal.checked=false;}save();updateConditional();markStale();
+  if(el.dataset.path==='resourceUseStrategy'&&value!=='lowestGemCost'&&eventType==='cooking'){set('useEqualAmounts',false);const equal=form.querySelector('[data-path="useEqualAmounts"]');if(equal)equal.checked=false;}save();updateConditional();refreshBonusInputs();markStale();
 });
 form.addEventListener('change',e=>{if(e.target.tagName==='SELECT')e.target.dispatchEvent(new Event('input',{bubbles:true}));});
-function markStale(){if(cache[eventType]){$('#result-state').textContent='Settings changed — calculate to update';$('#result-state').classList.add('stale');const banner=$('#results-stale');if(banner)banner.hidden=false;$('#export-button').disabled=true;}}
+function markStale(){if(cache[eventType]){$('#result-state').textContent='Settings changed. Calculate to update';$('#result-state').classList.add('stale');const banner=$('#results-stale');if(banner)banner.hidden=false;$('#export-button').disabled=true;}}
 function stopJob(){if(worker)worker.terminate();worker=null;jobType=null;$('#busy-panel').hidden=true;$('#calculate-button').innerHTML='Calculate my plan <span aria-hidden="true">✦</span>';}
 function runCalculation(e){
   e?.preventDefault();if(worker){stopJob();markStale();return;}
@@ -255,29 +271,29 @@ function renderResults(){
   const s=all.scenarios[activeScenario],c=s.config,p=s.best,cooking=eventType==='cooking';
   $('#export-button').disabled=false;
   $('#result-state').classList.remove('stale');$('#result-state').textContent=`${cooking?'Cooking':'Fishing'} plan · ${num(c.days)} days · ${integer(c.dailyActions)} actions/day`;
-  let html='<div class="result-stale" id="results-stale" role="status" hidden><div><strong>Settings changed—calculate again.</strong><p>The recommendation below uses your previous settings.</p></div><button class="quiet-button" id="refresh-results" type="button">Calculate again</button></div>';
+  let html='<div class="result-stale" id="results-stale" role="status" hidden><div><strong>Settings changed. calculate again.</strong><p>The recommendation below uses your previous settings.</p></div><button class="quiet-button" id="refresh-results" type="button">Calculate again</button></div>';
   if(all.scenarios.length>1)html+=`<label class="scenario-select">Explore a daily activity scenario<select id="scenario-select">${all.scenarios.map((r,i)=>`<option value="${i}" ${i===activeScenario?'selected':''}>${r.config.dailyActions} actions / day</option>`).join('')}</select></label>`;
   const done=c.remainingTarget===0;
   html+=`<div class="summary-card"><div class="summary-top"><div><div class="summary-title">${done?'TARGET ALREADY REACHED':'YOUR RECOMMENDED PLAN'}</div><h2>${done?'You’ve earned your target.':`Use ${integer(p.a)} ${cooking?'fancy bags':'fish hurries'} + ${num(p.b)} ${cooking?'instant cooks':'golden hooks'}`}</h2><p>${done?'No additional resources or gems are needed.':`The lowest additional gem cost among the modeled resource combinations.${cooking?` Instant cooks are assumed to be used during enabled ingredient bonuses whenever matching ingredients are available.${c.usePointsMultiplier?' All instant cooks are assumed to be used before the 1.5× multiplier expires.':''}`:` These are the total resources to use, not the amounts to buy. Golden hooks include expected combo rewards. Hook policy: ${esc(p.policy)}.`}`}</p></div><span class="estimate-badge">${done?'Complete':'Expected-value estimate'}</span></div><div class="summary-bottom"><span>Goal <strong>${c.desiredCompletions} completions</strong></span>${c.remainingEventMode?`<span>Current points <strong>${num(c.startPoints)} pts</strong></span>`:''}<span>Still needed <strong>${num(c.completionPointsNeeded)} pts</strong></span>${c.appliedPointCushion?`<span>Point cushion <strong>${num(c.appliedPointCushion)} pts</strong></span>`:''}<span>Expected final total <strong>${num(c.startPoints+p.score)} pts</strong></span></div></div>`;
   html+=`<div class="metric-grid"><div class="metric-card"><div class="metric-label">${cooking?'Fancy bags':'Fish hurries'} to buy</div><div class="metric-value">${integer(p.buyA)}</div><div class="metric-foot">${num(p.buyA*(cooking?c.gemsPerFancyBag:c.gemsPerFishHurry))} gems · ${cooking?c.fancyBagsOwned:c.fishHurriesOwned} owned</div></div><div class="metric-card"><div class="metric-label">${cooking?'Instant cooks':'Golden hooks'} to buy</div><div class="metric-value">${integer(p.buyB)}</div><div class="metric-foot">${num(p.buyB*(cooking?c.gemsPerInstantCook:c.gemsPerGoldenHook))} gems · ${cooking?c.instantCooksOwned:c.goldenHooksOwned} owned</div></div><div class="metric-card gem-card"><div class="metric-label">Additional gems needed</div><div class="metric-value">${num(p.totalGems)}</div><div class="metric-foot">${num(p.resourceGems)} resources + ${num(p.multiplierGems)} multiplier</div></div></div>`;
   if(!done){
     const surplus=Math.max(0,c.startPoints+p.score-c.totalTarget),small=surplus<Math.max(1,c.completionPointsNeeded*.01);
-    html+=`<div class="${small?'warn-note':'surplus-note'}"><strong>Expected surplus: ${num(surplus,1)} points above your completion goal.</strong> ${small?'This is a small margin—under 1% of the points still needed. Consider adding a point cushion.':'Random drops and play timing can still change the result.'}${c.appliedPointCushion?` Your requested cushion is ${num(c.appliedPointCushion)} points.`:''} This is an estimate, not a guarantee.</div>`;
+    html+=`<div class="${small?'warn-note':'surplus-note'}"><strong>Expected surplus: ${num(surplus,1)} points above your completion goal.</strong> ${small?'This is a small margin. under 1% of the points still needed. Consider adding a point cushion.':'Random drops and play timing can still change the result.'}${c.appliedPointCushion?` Your requested cushion is ${num(c.appliedPointCushion)} points.`:''} This is an estimate, not a guarantee.</div>`;
   }
   if(s.multiplierComparison){
     const comparison=s.multiplierComparison,withBoost=comparison.with,without=comparison.without;
     const rows=[['Without multiplier',without],['With multiplier',withBoost]];
     let note='';
     if(withBoost?.available&&without?.available){const difference=without.totalGems-withBoost.totalGems;note=difference>0?`The multiplier needs ${num(difference)} fewer additional gems, including its purchase price.`:difference<0?`Skipping the multiplier needs ${num(-difference)} fewer additional gems.`:'Both options need the same additional gems.';}
-    html+=block('Multiplier cost comparison','Same goal, cushion, inventory, activity, and resource strategy.',table(['Option',cooking?'Fancy bags':'Fish hurries',cooking?'Instants':'Hooks used','Resource gems','Multiplier gems','Total gems'],rows.map(([label,plan])=>plan?.available?[label,num(plan.a),num(plan.b),num(plan.resourceGems),num(plan.multiplierGems),num(plan.totalGems)]:[label,'Unavailable','—','—','—','—']))+`<p class="block-note" style="padding-top:12px">${esc(note)}${rows.filter(([,plan])=>!plan?.available).map(([label,plan])=>` ${esc(label)}: ${esc(plan?.reason??'No feasible plan.')}`).join('')}${c.multiplierAlreadyPurchased&&withBoost?.available&&withBoost.multiplierGems===0?' An already purchased multiplier is not charged again; this compares future spending.':''}</p>`);
+    html+=block('Multiplier cost comparison','Same goal, cushion, inventory, activity, and resource strategy.',table(['Option',cooking?'Fancy bags':'Fish hurries',cooking?'Instants':'Hooks used','Resource gems','Multiplier gems','Total gems'],rows.map(([label,plan])=>plan?.available?[label,num(plan.a),num(plan.b),num(plan.resourceGems),num(plan.multiplierGems),num(plan.totalGems)]:[label,'Unavailable','N/A','N/A','N/A','N/A']))+`<p class="block-note" style="padding-top:12px">${esc(note)}${rows.filter(([,plan])=>!plan?.available).map(([label,plan])=>` ${esc(label)}: ${esc(plan?.reason??'No feasible plan.')}`).join('')}${c.multiplierAlreadyPurchased&&withBoost?.available&&withBoost.multiplierGems===0?' An already purchased multiplier is not charged again; this compares future spending.':''}</p>`);
   }
   if(s.preferenceNotes?.length){html+=block('Why this resource mix?','What limits a closer match.',`<div class="advanced-body"><ul class="timing-advice">${s.preferenceNotes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul></div>`);}
   if(!done){
     const ownedA=cooking?c.fancyBagsOwned:c.fishHurriesOwned,ownedB=cooking?c.instantCooksOwned:c.goldenHooksOwned;
     const leftA=Math.max(0,ownedA+p.buyA-p.a),leftB=Math.max(0,ownedB+p.buyB+(cooking?0:p.result.hooksEarned)-p.b);
     html+=block('Resource use',`${{lowestGemCost:'Lowest gem cost',proportional:'Proportional use',custom:'Custom preference'}[c.resourceUseStrategy]}${c.resourceUseStrategy==='custom'?` · ${c.resourcePreference}`:''}. Additional gems are minimized first.`,table(['Resource','Starting stock','Used','Left over','Starting stock depleted'],[
-      [cooking?'Fancy bags':'Fish hurries',num(ownedA),num(p.a),num(leftA),ownedA?`${num(100*p.stockA,1)}%`:'—'],
-      [cooking?'Instant cooks':'Golden hooks',num(ownedB),num(p.b),num(leftB),ownedB?`${num(100*p.stockB,1)}%`:'—']])+`<p class="block-note">Resources earned from event rewards aren’t included.${cooking?'':' Expected golden hooks earned through combos are included.'}</p>`);
+      [cooking?'Fancy bags':'Fish hurries',num(ownedA),num(p.a),num(leftA),ownedA?`${num(100*p.stockA,1)}%`:'N/A'],
+      [cooking?'Instant cooks':'Golden hooks',num(ownedB),num(p.b),num(leftB),ownedB?`${num(100*p.stockB,1)}%`:'N/A']])+`<p class="block-note">Resources earned from event rewards aren’t included.${cooking?'':' Expected golden hooks earned through combos are included.'}</p>`);
   }
   if(!cooking&&!done){
     if(s.details.some(d=>d.shortfall>1e-8))html+='<p class="warn-note">Some expected leftover reserves exceed the available fish. Those fish types contribute no trade points until their reserve is covered.</p>';

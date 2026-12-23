@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {calculate,DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
+import {calculate,DEFAULTS as ENGINE_DEFAULTS,clone,prepare,progressPoints,COSTS,simulateFishing,evaluateCooking,inferEventDeadline,plannedPointsAt,fishingBoostStart} from './engines.mjs';
 import {createSpreadsheet,workbookSheets} from './spreadsheet.mjs';
+// Existing MATLAB fixtures exercise the legacy fixed-batch assumptions.
+const DEFAULTS=clone(ENGINE_DEFAULTS);DEFAULTS.cooking.bonusPeriodUsePercentage=-1;
 const near=(a,b,label)=>assert.ok(Math.abs(a-b)<1e-7,`${label}: browser ${a}, MATLAB ${b}`);
 const array=v=>Array.isArray(v)?v:[v];
 const cases=JSON.parse(fs.readFileSync(new URL('./test-data/cases.json',import.meta.url),'utf8'));
@@ -307,6 +309,20 @@ console.log('PASS point cushions, current-point checkpoints, multiplier comparis
  assert.deepEqual(prepare('cooking',{...settings,currentIngredientInventory:[1,2,3,4,5]}).startInventory,[0,0,0,0,0]);
  const boosted=prepare('cooking',{...settings,usePointsMultiplier:true});
  evaluateCooking(boosted,10,20).freeBonus.forEach((v,i)=>assert.ok(v<=i+1e-8));
- assert.throws(()=>prepare('cooking',{...settings,regularBonusIngredientCounts:[0,1,2,3,1.5]}));
+ assert.throws(()=>prepare('cooking',{...settings,regularBonusIngredientCounts:[0,1,2,3,-2]}));
 }
 console.log('PASS editable per-ingredient regular bonus quotas, separate instant bonuses, multiplier periods, and inventory modes.');
+
+assert.equal(ENGINE_DEFAULTS.cooking.bonusPeriodUsePercentage,100);
+for(const percentage of [0,50,100,150,200]){
+ const c=prepare('cooking',{...clone(ENGINE_DEFAULTS.cooking),bonusPeriodUsePercentage:percentage,rangeMode:false});
+ assert.deepEqual(c.regularBonusQuota,Array(5).fill(42*percentage/100));
+ const r=evaluateCooking(c,10,20);
+ r.freeBonus.forEach((v,i)=>assert.ok(v<=c.regularBonusQuota[i]+1e-8));
+ assert.ok(r.freeBonus.reduce((a,b)=>a+b,0)<=Math.floor(c.days*c.dailyActions)*c.ingredientsPerCook+1e-8);
+ if(percentage===0){assert.equal(r.freeBonus.reduce((a,b)=>a+b,0),0);assert.ok(r.instantBonus.some(v=>v>0));}
+}
+const partialBonus=prepare('cooking',{...clone(ENGINE_DEFAULTS.cooking),remainingEventMode:true,useGameTime:false,remainingDays:2.8,remainingRegularBonusIngredientCounts:[3.5,-1,-1,-1,-1]});
+assert.deepEqual(partialBonus.regularBonusQuota,[3.5,16.8,16.8,16.8,16.8]);
+assert.throws(()=>prepare('cooking',{bonusPeriodUsePercentage:201}));
+console.log('PASS bonus-period percentage, fractional days, individual overrides, free capacity, and separate instant bonuses.');
