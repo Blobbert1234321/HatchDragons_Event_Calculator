@@ -23,4 +23,4 @@
 
 .result-stale{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;margin-bottom:18px;border:1px solid #eab778;border-radius:10px;background:#4f3b2240;color:#f6d5aa;}.result-stale p{font-size:.82rem;margin:5px 0 0;}.surplus-note{padding:13px 16px;margin:0 0 16px;border:1px solid var(--line);border-radius:10px;font-size:.85rem;color:var(--muted);}.plot-start{font-size:.85rem;padding:0 7px 12px;color:var(--muted);}.plot-start strong{color:var(--text);}@media(max-width:480px){.result-stale{flex-direction:column;align-items:flex-start;}}
 
-.hook-use-guide{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}.summary-card .hook-use-guide p+p{margin-top:12px}
+.hook-use-guide{padding:16px 23px;color:var(--muted);font-size:.85rem}.hook-use-guide p+p{margin-top:12px}.hook-use-guide strong{color:var(--text)}
